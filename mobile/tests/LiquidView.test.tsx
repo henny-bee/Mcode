@@ -1,8 +1,7 @@
-import { act, createRef, type ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { GlassBlurTarget, LiquidView } from "@/ui/LiquidView";
-import type { View } from "react-native";
+import { LiquidView } from "@/ui/LiquidView";
 
 const runtime = vi.hoisted(() => ({
   os: "android",
@@ -61,46 +60,22 @@ beforeEach(() => {
   root = createRoot(document.createElement("div"));
 });
 afterEach(() => act(() => root.unmount()));
-it("enables Android blur against an explicit target and lightens the surface overlay", () => {
-  const target = createRef<View>();
-  act(() =>
-    root.render(
-      <GlassBlurTarget value={target}>
+it("draws the solid fallback surface on Android and iOS, never a sampled blur", () => {
+  for (const os of ["android", "ios"]) {
+    runtime.os = os;
+    act(() =>
+      root.render(
         <LiquidView>
           <span>Input</span>
-        </LiquidView>
-      </GlassBlurTarget>,
-    ),
-  );
-  expect(runtime.blur.blurTarget).toBe(target);
-  expect(runtime.blur.blurMethod).toBe("dimezisBlurViewSdk31Plus");
-  expect(runtime.blur.intensity).toBe(30);
-  expect(runtime.blur.style).toContainEqual({
-    backgroundColor: "surface:0.45",
-  });
-});
-it("preserves the untargeted fallback and iOS blur settings", () => {
-  act(() =>
-    root.render(
-      <LiquidView>
-        <span>Input</span>
-      </LiquidView>,
-    ),
-  );
-  expect(runtime.blur.blurMethod).toBeUndefined();
-  expect(runtime.blur.style).not.toContainEqual({
-    backgroundColor: "surface:0.45",
-  });
-  runtime.os = "ios";
-  act(() =>
-    root.render(
-      <GlassBlurTarget value={createRef<View>()}>
-        <LiquidView>
-          <span>Input</span>
-        </LiquidView>
-      </GlassBlurTarget>,
-    ),
-  );
-  expect(runtime.blur.blurMethod).toBeUndefined();
-  expect(runtime.blur.blurTarget).toBeUndefined();
+        </LiquidView>,
+      ),
+    );
+    // A sampled blur comes back blank on some Android GPUs (#23).
+    expect(runtime.blur.blurTarget).toBeUndefined();
+    expect(runtime.blur.blurMethod).toBeUndefined();
+    expect(runtime.blur.intensity).toBe(30);
+    expect(runtime.blur.style).not.toContainEqual({
+      backgroundColor: "surface:0.45",
+    });
+  }
 });

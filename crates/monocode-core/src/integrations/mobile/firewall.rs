@@ -1,7 +1,9 @@
 //! The firewall switch on the Mobile page. Phones reach the desktop on UDP
-//! [`PORT`], and a firewall that drops it leaves them with "Cannot reach your
-//! desktop" even on the same Wi-Fi. Changing a rule needs administrator
-//! rights, so the OS asks for them on every switch.
+//! [`PORT`](monocode_mobile_link::PORT), and a firewall that drops it leaves
+//! them with "Cannot reach your desktop" even on the same Wi-Fi. Changing a
+//! rule needs administrator rights, so the OS asks for them on every switch.
+// Only the firewalls the switch knows name the port.
+#[cfg(any(windows, target_os = "linux"))]
 use monocode_mobile_link::PORT;
 
 /// The firewall the switch changes.

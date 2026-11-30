@@ -6,7 +6,6 @@ import { ProjectScreen } from "@/features/workspace/ProjectScreen";
 import MonoScreen from "@/app/mono/[monoId]";
 import type { UsageLimitState, Project } from "@/features/workspace/types";
 import type { Workspace } from "@/features/workspace/WorkspaceMenu";
-import { GlassBlurTarget } from "@/ui/LiquidView";
 
 const desktop = vi.hoisted(() => ({
   startSession: vi.fn(),
@@ -19,7 +18,6 @@ const desktop = vi.hoisted(() => ({
   cardMounts: 0,
   monoId: "first",
   watched: null as string | null,
-  headerTarget: undefined as unknown,
   header: {} as {
     headerTitle?: unknown;
     headerLeft?: unknown;
@@ -205,13 +203,16 @@ vi.mock("@/features/sessions/LiveSessions", () => ({
 vi.mock("@/features/sessions/NativeTranscript", () => ({
   NativeTranscript: () => null,
 }));
+// Only its context reaches the screen; the module itself loads native ones.
+vi.mock("@/features/sessions/TranscriptTurn", async () => ({
+  MessageCuts: (await import("react")).createContext<string | undefined>(undefined),
+}));
 vi.mock("@/features/sessions/Markdown", () => ({ FileOpener: () => null }));
 vi.mock("@/features/sessions/activityStore", () => ({
   markStartedHere: () => {},
   markViewing: () => () => {},
 }));
 vi.mock("@/features/sessions/SessionScreen", () => ({
-  SessionContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
   SessionScreen: ({
     below,
     composer,
@@ -300,11 +301,8 @@ vi.mock("@/features/workspace/UnreadDot", () => ({
   useAnyUnreadMono: () => false,
 }));
 vi.mock("@/ui/Icon", () => ({ Icon: () => null }));
-vi.mock("@/ui/LiquidView", async () => {
-  const { createContext, use } = await import("react");
-  const targetContext = createContext<unknown>(undefined);
+vi.mock("@/ui/LiquidView", () => {
   return {
-    GlassBlurTarget: targetContext,
     LiquidView: ({
       children,
       accessibilityLabel,
@@ -318,7 +316,6 @@ vi.mock("@/ui/LiquidView", async () => {
       borderRadius?: number;
       innerStyle?: object;
     }) => {
-      desktop.headerTarget = use(targetContext);
       return (
         <button
           data-glass
@@ -461,19 +458,11 @@ describe("new session composer workspace", () => {
     expect(desktop.header.headerTitleAlign).toBe("center");
   });
 
-  it("carries the page blur target into header callbacks rendered outside the screen", () => {
+  it("draws the header's glass button from a callback rendered outside the screen", () => {
     desktop.os = "android";
-    const target = { current: null };
-    act(() =>
-      root.render(
-        <GlassBlurTarget value={target}>
-          <ProjectScreen project={project} sessionId={undefined} />
-        </GlassBlurTarget>,
-      ),
-    );
+    render();
     const renderAvatar = desktop.header.headerLeft as () => ReactNode;
     act(() => root.render(<>{renderAvatar()}</>));
-    expect(desktop.headerTarget).toBe(target);
     expect(button("Projects and monos").hasAttribute("data-glass")).toBe(true);
   });
 

@@ -1,11 +1,8 @@
 import { act, StrictMode, useState, type ReactNode } from "react";
-import { forwardRef, use } from "react";
-import { GlassBlurTarget } from "@/ui/LiquidView";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import {
   SessionFrame,
-  SessionContent,
   SessionScreen,
   useSessionLayout,
   useKeyboardLift,
@@ -18,16 +15,9 @@ const layout = vi.hoisted(() => ({
     onStart: (event: { height: number; progress: number; target?: number }) => void;
     onEnd: (event: { height: number; progress: number }) => void;
   },
-  onTargetLayout: undefined as undefined | (() => void),
   onBelowLayout: undefined as undefined | ((event: { nativeEvent: { layout: { height: number } } }) => void),
 }));
 vi.mock("expo-sqlite/kv-store", () => ({ default: { getItemSync: () => null } }));
-vi.mock("expo-blur", () => ({
-  BlurTargetView: forwardRef<HTMLDivElement, { children?: ReactNode; onLayout?: () => void }>(({ children, onLayout }, ref) => {
-    layout.onTargetLayout = onLayout;
-    return <div ref={ref} data-blur-target>{children}</div>;
-  }),
-}));
 
 vi.mock("react-native", () => {
   const View = ({ children, onLayout, style }: {
@@ -94,8 +84,7 @@ vi.mock("@/features/workspace/UnreadDot", () => ({
   useAnyUnreadMono: () => false,
 }));
 vi.mock("@/ui/Icon", () => ({ Icon: () => null }));
-vi.mock("@/ui/LiquidView", async () => ({
-  GlassBlurTarget: (await import("react")).createContext<unknown>(undefined),
+vi.mock("@/ui/LiquidView", () => ({
   LiquidView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   GlassPresence: ({ children }: { children?: ReactNode }) => children,
 }));
@@ -121,46 +110,6 @@ vi.mock("expo-router", () => ({
 vi.stubGlobal("__DEV__", false);
 
 describe("persistent session frame", () => {
-  it("samples Android page content without including the composer in its blur target", () => {
-    layout.OS = "android";
-    let target: unknown;
-    let pageTarget: unknown;
-    function Page() {
-      pageTarget = use(GlassBlurTarget);
-      return <span>Transcript</span>;
-    }
-    function Composer() {
-      target = use(GlassBlurTarget);
-      return <span data-composer>Composer</span>;
-    }
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    try {
-      act(() => root.render(
-        <SessionFrame>
-          <SessionFrame nativeHeaderHeight={80}>
-            <SessionScreen composer={<Composer />}>
-              <span data-header>Header declarations</span>
-              <SessionContent><Page /></SessionContent>
-            </SessionScreen>
-          </SessionFrame>
-        </SessionFrame>,
-      ));
-      const background = container.querySelector("[data-blur-target]")!;
-      // The navigator's outer frame must not become a second recording target.
-      expect(container.querySelectorAll("[data-blur-target]")).toHaveLength(1);
-      expect(target).toBeUndefined();
-      act(() => layout.onTargetLayout!());
-      expect(background.textContent).toContain("Transcript");
-      expect(background.querySelector("[data-composer]")).toBeNull();
-      expect(background.querySelector("[data-header]")).toBeNull();
-      expect((target as { current: unknown }).current).toBe(background);
-      expect(pageTarget).toBeUndefined();
-    } finally {
-      act(() => root.unmount());
-      layout.OS = "ios";
-    }
-  });
   it("reserves the full Android workspace line height below the native header", () => {
     layout.OS = "android";
     function Screen() {
