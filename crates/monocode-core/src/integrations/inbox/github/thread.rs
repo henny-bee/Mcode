@@ -4,6 +4,10 @@ pub(super) const GITHUB_ISSUE_THREAD_QUERY: &str = r#"
 query InboxIssueThread($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
+      id
+      body
+      viewerCanUpdate
+      author { login }
       comments(last: 40) {
         totalCount
         nodes {
@@ -13,6 +17,7 @@ query InboxIssueThread($owner: String!, $name: String!, $number: Int!) {
           createdAt
           url
           isMinimized
+          viewerCanUpdate
         }
       }
     }
@@ -24,6 +29,10 @@ pub(super) const GITHUB_PR_THREAD_QUERY: &str = r#"
 query InboxPullRequestThread($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      id
+      body
+      viewerCanUpdate
+      author { login }
       reviewDecision
       baseRefName
       headRefName
@@ -51,6 +60,7 @@ query InboxPullRequestThread($owner: String!, $name: String!, $number: Int!) {
           createdAt
           url
           isMinimized
+          viewerCanUpdate
         }
       }
       reviews(last: 40) {
@@ -61,6 +71,7 @@ query InboxPullRequestThread($owner: String!, $name: String!, $number: Int!) {
           body
           state
           submittedAt
+          viewerCanUpdate
           url
         }
       }
@@ -82,6 +93,7 @@ query InboxPullRequestThread($owner: String!, $name: String!, $number: Int!) {
               line
               originalLine
               isMinimized
+              viewerCanUpdate
             }
           }
         }
@@ -213,7 +225,16 @@ pub(super) struct GithubGraphqlRepository {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct GithubGraphqlIssue {
+    #[serde(default)]
+    pub(super) id: String,
+    #[serde(default)]
+    pub(super) body: String,
+    #[serde(default)]
+    pub(super) viewer_can_update: bool,
+    #[serde(default)]
+    pub(super) author: Option<GithubGraphqlActor>,
     #[serde(default)]
     pub(super) comments: GithubGraphqlNodes<GithubGraphqlComment>,
 }
@@ -221,6 +242,14 @@ pub(super) struct GithubGraphqlIssue {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct GithubGraphqlPullRequest {
+    #[serde(default)]
+    pub(super) id: String,
+    #[serde(default)]
+    pub(super) body: String,
+    #[serde(default)]
+    pub(super) viewer_can_update: bool,
+    #[serde(default)]
+    pub(super) author: Option<GithubGraphqlActor>,
     #[serde(default)]
     pub(super) review_decision: Option<String>,
     #[serde(default)]
@@ -302,6 +331,8 @@ pub(super) struct GithubGraphqlComment {
     pub(super) line: Option<i64>,
     #[serde(default)]
     pub(super) original_line: Option<i64>,
+    #[serde(default)]
+    pub(super) viewer_can_update: bool,
 }
 
 #[derive(Deserialize)]
@@ -318,6 +349,8 @@ pub(super) struct GithubGraphqlReview {
     pub(super) submitted_at: Option<String>,
     #[serde(default)]
     pub(super) url: String,
+    #[serde(default, rename = "viewerCanUpdate")]
+    pub(super) viewer_can_update: bool,
 }
 
 #[derive(Deserialize)]
@@ -343,6 +376,14 @@ pub(super) fn parse_github_work_item_thread(
     json: &str,
     kind: &str,
 ) -> Result<GitHubWorkItemThread, String> {
+    parse_github_work_item_full(json, kind).map(|(_, thread)| thread)
+}
+
+/// The item's own text and author, and its discussion, from one query.
+pub(super) fn parse_github_work_item_full(
+    json: &str,
+    kind: &str,
+) -> Result<(GitHubWorkItemDetails, GitHubWorkItemThread), String> {
     let envelope: GithubGraphqlEnvelope =
         serde_json::from_str(json).map_err(|error| error.to_string())?;
     let graphql_error = envelope
@@ -361,11 +402,14 @@ pub(super) fn parse_github_work_item_thread(
     let mut review_decision = String::new();
     let mut base_ref_name = String::new();
     let mut head_ref_name = String::new();
+    let (node_id, body, editable, author);
 
     if kind == "pr" {
         let Some(pull) = repository.pull_request else {
             return Err(graphql_error.unwrap_or_else(|| "GitHub pull request not found".into()));
         };
+        (node_id, body, editable) = (pull.id, pull.body, pull.viewer_can_update);
+        author = github_actor_login(pull.author);
         review_decision = pull.review_decision.unwrap_or_default();
         base_ref_name = pull.base_ref_name;
         head_ref_name = pull.head_ref_name;
@@ -418,6 +462,8 @@ pub(super) fn parse_github_work_item_thread(
         let Some(issue) = repository.issue else {
             return Err(graphql_error.unwrap_or_else(|| "GitHub issue not found".into()));
         };
+        (node_id, body, editable) = (issue.id, issue.body, issue.viewer_can_update);
+        author = github_actor_login(issue.author);
         truncated |= github_nodes_truncated(&issue.comments);
         comments.extend(
             issue
@@ -433,14 +479,25 @@ pub(super) fn parse_github_work_item_thread(
             .cmp(&b.created_at)
             .then_with(|| a.id.cmp(&b.id))
     });
-    Ok(GitHubWorkItemThread {
+    let details = GitHubWorkItemDetails {
+        body,
+        author_avatar_url: github_avatar_url(&author),
+        author,
+        base_ref_name: base_ref_name.clone(),
+        head_ref_name: head_ref_name.clone(),
+        review_decision: review_decision.clone(),
+        node_id,
+        editable,
+    };
+    let thread = GitHubWorkItemThread {
         comments,
         commits,
         truncated,
         review_decision,
         base_ref_name,
         head_ref_name,
-    })
+    };
+    Ok((details, thread))
 }
 
 pub(super) fn github_nodes_truncated<T>(nodes: &GithubGraphqlNodes<T>) -> bool {
@@ -497,6 +554,7 @@ pub(super) fn github_mapped_comment(
         resolved,
         thread_id: String::new(),
         replies: Vec::new(),
+        editable: comment.viewer_can_update,
     })
 }
 
@@ -533,6 +591,7 @@ pub(super) fn github_review_comment(review: GithubGraphqlReview) -> Option<GitHu
         resolved: false,
         thread_id: String::new(),
         replies: Vec::new(),
+        editable: review.viewer_can_update,
     })
 }
 

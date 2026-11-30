@@ -3,6 +3,7 @@
 mod avatar;
 mod diff;
 mod document;
+mod load;
 pub(crate) mod ui;
 pub(crate) use avatar::image as avatar_image;
 pub(crate) use ui::relative_time;
@@ -71,6 +72,11 @@ pub(crate) struct Inbox {
     thread: Option<Thread>,
     document: Option<Entity<document::InboxDocument>>,
     comments: Vec<(model::Comment, Entity<document::InboxDocument>)>,
+    recent: load::Recent,
+    /// Text selected in the detail pane, and the focus that takes Copy.
+    selection: crate::chat::transcript::selection::Selection,
+    selection_focus: FocusHandle,
+    editing: ui::edit::Editing,
     diff: Option<Diff>,
     diff_view: Entity<DiffView>,
     checks: Option<Checks>,
@@ -275,6 +281,10 @@ impl Inbox {
             thread: None,
             document: None,
             comments: vec![],
+            recent: Default::default(),
+            selection: Default::default(),
+            selection_focus: cx.focus_handle(),
+            editing: Default::default(),
             diff: None,
             diff_view,
             checks: None,
@@ -581,6 +591,8 @@ impl Inbox {
         self.detail_generation += 1;
         self.detail_loading = false;
         self.detail_error = None;
+        self.selection.clear();
+        self.reset_editing();
         self.summary_scroll = ListState::new(0, ListAlignment::Top, px(200.));
         self.activity.clear();
         self.activity_revision += 1;
@@ -623,98 +635,6 @@ impl Inbox {
         }
         self.save();
         cx.notify();
-    }
-    fn load_detail(&mut self, clear: bool, cx: &mut Context<Self>) {
-        let Some(item) = self.item() else {
-            return;
-        };
-        self.detail_generation += 1;
-        let generation = self.detail_generation;
-        self.detail_loading = true;
-        self.detail_error = None;
-        self.thread_error = None;
-        if clear {
-            self.document = None;
-            self.comments.clear();
-        }
-        let service = self.service.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { (service.details(&item), service.thread(&item)) });
-        cx.spawn(async move |this, cx| {
-            let (details, thread) = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.detail_generation != generation {
-                    return;
-                }
-                this.detail_loading = false;
-                match details {
-                    Ok(details) => {
-                        if this
-                            .details
-                            .as_ref()
-                            .is_none_or(|old| old.body != details.body)
-                        {
-                            this.document = Some(cx.new(|cx| {
-                                document::InboxDocument::new(
-                                    details.body.clone(),
-                                    this.document_cwd(),
-                                    cx,
-                                )
-                            }));
-                        }
-                        this.details = Some(details);
-                    }
-                    Err(error) => this.detail_error = Some(error),
-                }
-                match thread {
-                    Ok(thread) => {
-                        let mut rows = vec![];
-                        for comment in &thread.comments {
-                            let document = this
-                                .comments
-                                .iter()
-                                .find(|(old, _)| old.id == comment.id && old.body == comment.body)
-                                .map(|(_, document)| document.clone())
-                                .unwrap_or_else(|| {
-                                    cx.new(|cx| {
-                                        document::InboxDocument::new(
-                                            comment.body.clone(),
-                                            this.document_cwd(),
-                                            cx,
-                                        )
-                                    })
-                                });
-                            rows.push((comment.clone(), document));
-                            for reply in &comment.replies {
-                                let document = this
-                                    .comments
-                                    .iter()
-                                    .find(|(old, _)| old.id == reply.id && old.body == reply.body)
-                                    .map(|(_, document)| document.clone())
-                                    .unwrap_or_else(|| {
-                                        cx.new(|cx| {
-                                            document::InboxDocument::new(
-                                                reply.body.clone(),
-                                                this.document_cwd(),
-                                                cx,
-                                            )
-                                        })
-                                    });
-                                rows.push((reply.clone(), document));
-                            }
-                        }
-                        this.comments = rows;
-                        this.thread = Some(thread);
-                        this.rebuild_activity();
-                    }
-                    Err(error) => this.thread_error = Some(error),
-                }
-                this.summary_scroll.remeasure();
-                cx.notify();
-            });
-        })
-        .detach();
     }
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;

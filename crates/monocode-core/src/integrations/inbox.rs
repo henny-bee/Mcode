@@ -40,6 +40,17 @@ pub fn is_tracker(provider: &str) -> bool {
     matches!(provider, "linear" | "jira")
 }
 
+/// One change to an item: any of its title, text, labels and assignees.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Edit {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub add_labels: Vec<String>,
+    pub remove_labels: Vec<String>,
+    pub add_assignees: Vec<String>,
+    pub remove_assignees: Vec<String>,
+}
+const EDIT_UNSUPPORTED: &str = "Editing is only available for GitHub items";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Label {
@@ -195,6 +206,10 @@ pub struct Details {
     pub base_ref_name: String,
     pub head_ref_name: String,
     pub review_decision: String,
+    /// The provider's id for edits; empty where editing isn't offered.
+    pub node_id: String,
+    /// The signed-in user may change the title, text, labels and assignees.
+    pub editable: bool,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -212,6 +227,8 @@ pub struct Comment {
     pub resolved: bool,
     pub thread_id: String,
     pub replies: Vec<Comment>,
+    /// The signed-in user may change this comment.
+    pub editable: bool,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -554,6 +571,77 @@ impl Service {
         } else {
             Path::new(&item.project_path)
         }
+    }
+    /// An item's text and its discussion: one query on GitHub, both fetches
+    /// side by side elsewhere.
+    pub fn detail_and_thread(
+        &self,
+        item: &Item,
+    ) -> (Result<Details, String>, Result<Thread, String>) {
+        if !matches!(
+            item.provider.as_str(),
+            "linear" | "jira" | "gitlab" | "azuredevops"
+        ) {
+            return match github::git_github_work_item_full_for(
+                self.project(item),
+                &item.repo,
+                &item.kind,
+                item.number,
+            ) {
+                Ok((details, thread)) => (convert(details), convert(thread)),
+                Err(error) => (Err(error.clone()), Err(error)),
+            };
+        }
+        std::thread::scope(|scope| {
+            let details = scope.spawn(|| self.details(item));
+            let thread = self.thread(item);
+            let details = details
+                .join()
+                .unwrap_or_else(|_| Err("Loading the item failed".into()));
+            (details, thread)
+        })
+    }
+    fn github_only(item: &Item) -> Result<(), String> {
+        if matches!(
+            item.provider.as_str(),
+            "linear" | "jira" | "gitlab" | "azuredevops"
+        ) {
+            Err(EDIT_UNSUPPORTED.into())
+        } else {
+            Ok(())
+        }
+    }
+    /// Changes the item on its provider. GitHub only.
+    pub fn edit(&self, item: &Item, edit: &Edit) -> Result<(), String> {
+        Self::github_only(item)?;
+        github::git_github_edit_for(
+            self.project(item),
+            &item.repo,
+            &item.kind,
+            item.number,
+            edit,
+        )
+    }
+    /// Rewrites a comment the signed-in user may change. GitHub only.
+    pub fn edit_comment(&self, item: &Item, comment: &Comment, body: &str) -> Result<(), String> {
+        Self::github_only(item)?;
+        github::git_github_edit_comment_for(self.project(item), &comment.id, &comment.kind, body)
+    }
+    /// The labels the item's repository offers.
+    pub fn labels(&self, item: &Item) -> Result<Vec<Label>, String> {
+        Self::github_only(item)?;
+        convert(github::git_github_labels_for(
+            self.project(item),
+            &item.repo,
+        )?)
+    }
+    /// The people the item can be assigned to.
+    pub fn assignable(&self, item: &Item) -> Result<Vec<Person>, String> {
+        Self::github_only(item)?;
+        convert(github::git_github_assignable_for(
+            self.project(item),
+            &item.repo,
+        )?)
     }
     pub fn thread(&self, item: &Item) -> Result<Thread, String> {
         match item.provider.as_str() {

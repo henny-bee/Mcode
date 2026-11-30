@@ -109,7 +109,11 @@ impl Inbox {
                             .line_height(px(25.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(content(1.))
-                            .child(item.title.clone()),
+                            .child(
+                                self.title_editor().unwrap_or_else(|| {
+                                    self.selectable_title(item.title.clone(), cx)
+                                }),
+                            ),
                     )
                     .child(
                         div()
@@ -275,6 +279,7 @@ impl Inbox {
                             .when(is_pr && item.provider == "github", |d| {
                                 d.child(self.pr_actions(&item, cx))
                             })
+                            .children(self.edit_button(&item, cx))
                             .child(self.copy_link_button(&item, cx))
                             .child(
                                 icon_action(
@@ -631,6 +636,8 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let can_post = !self.posting && !self.comment.read(cx).content.trim().is_empty();
+        let mut body_editor = if ix == 0 { self.body_editor(cx) } else { None };
+        let editing = body_editor.is_some();
         let body = if ix == 0 {
             div()
                 .pt(px(20.))
@@ -647,13 +654,17 @@ impl Inbox {
                             .children(item.labels.iter().map(|label| label_badge(label, false))),
                     )
                 })
+                .children(self.meta_pickers(item, cx))
                 .when(self.detail_loading && self.details.is_none(), |d| {
                     d.child(message("Loading description…"))
                 })
+                .children(body_editor.take())
                 .when(
-                    self.details
-                        .as_ref()
-                        .is_some_and(|d| d.body.trim().is_empty()),
+                    !editing
+                        && self
+                            .details
+                            .as_ref()
+                            .is_some_and(|d| d.body.trim().is_empty()),
                     |d| {
                         d.child(
                             div()
@@ -663,16 +674,20 @@ impl Inbox {
                         )
                     },
                 )
-                .when_some(self.document.clone(), |d, document| {
+                .when_some(self.document.clone().filter(|_| !editing), |d, document| {
                     d.child(
                         div()
+                            .debug_selector(|| "inbox-description".into())
                             .w_full()
                             .flex_shrink_0()
-                            .child(document::DocumentElement::new(
-                                document,
-                                self.summary_body_width(),
-                                None,
-                            )),
+                            .child(
+                                document::DocumentElement::new(
+                                    document,
+                                    self.summary_body_width(),
+                                    None,
+                                )
+                                .selectable(self.body_selection(cx)),
+                            ),
                     )
                 })
                 .when(self.thread.is_none(), |d| {

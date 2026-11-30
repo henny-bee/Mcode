@@ -2,13 +2,13 @@
 use super::*;
 use gpui::{
     AnyElement, App, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
-    MouseButton, Point, TextLayout, WeakEntity,
+    MouseButton, Point, TextLayout,
 };
 use std::{cell::RefCell, ops::Range, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Position {
+pub(crate) struct Position {
     row: (usize, usize),
     byte: usize,
 }
@@ -42,12 +42,18 @@ struct Fragment {
     row_text: SharedString,
     layout: TextLayout,
 }
+/// Where a finished drag left the selection, to check it still stands later.
+pub(crate) type Marks = (Option<Position>, Option<Position>);
+/// One view's text selection: rows are `(usize, usize)` keys, and a selection
+/// stays inside one `response` (a chat reply, or one Inbox document).
 #[derive(Clone, Default)]
-pub(super) struct Selection(Rc<RefCell<State>>);
+pub(crate) struct Selection(Rc<RefCell<State>>);
 #[derive(Clone)]
 pub(crate) struct TextSelection {
     state: Selection,
-    view: WeakEntity<TranscriptView>,
+    /// The view to redraw, and the focus that receives Copy.
+    host: gpui::EntityId,
+    focus: Option<gpui::FocusHandle>,
     row: (usize, usize),
     response: usize,
     offset: usize,
@@ -56,22 +62,22 @@ pub(crate) struct TextSelection {
     cursor: gpui::CursorStyle,
 }
 impl Selection {
-    pub(super) fn hide_menu(&self) {
+    pub(crate) fn hide_menu(&self) {
         let mut state = self.0.borrow_mut();
         state.menu = None;
         state.drag = None;
     }
-    pub(super) fn clear_if_not_dragging(&self) {
+    pub(crate) fn clear_if_not_dragging(&self) {
         let dragging = self.0.borrow().drag.is_some();
         if !dragging {
             self.clear();
         }
     }
-    pub(super) fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         let state = self.0.borrow();
         state.drag.is_some() || state.menu.is_some() || state.anchor != state.head
     }
-    pub(super) fn clear(&self) {
+    pub(crate) fn clear(&self) {
         let mut state = self.0.borrow_mut();
         state.anchor = None;
         state.head = None;
@@ -79,7 +85,7 @@ impl Selection {
         state.menu = None;
         state.layouts.clear();
     }
-    pub(super) fn begin_frame(&self) {
+    pub(crate) fn begin_frame(&self) {
         self.0.borrow_mut().layouts.clear();
     }
     fn range(
@@ -113,7 +119,143 @@ impl Selection {
         start.min(end)..end
     }
 }
-const MENU_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+impl Selection {
+    /// The context a row renders with to take part in this selection.
+    pub(crate) fn context(
+        &self,
+        host: gpui::EntityId,
+        focus: Option<gpui::FocusHandle>,
+        row: (usize, usize),
+        response: usize,
+    ) -> TextSelection {
+        TextSelection {
+            state: self.clone(),
+            host,
+            focus,
+            row,
+            response,
+            offset: 0,
+            quote: false,
+            row_text: None,
+            cursor: gpui::CursorStyle::IBeam,
+        }
+    }
+    /// Where the Copy menu sits, once a finished selection has waited.
+    pub(crate) fn menu(&self) -> Option<Point<Pixels>> {
+        self.0.borrow().menu
+    }
+    /// Extends a drag to the pointer; true when the selection changed.
+    pub(crate) fn drag(&self, event: &gpui::MouseMoveEvent) -> bool {
+        let mut state = self.0.borrow_mut();
+        let Some(drag) = state.drag.as_mut() else {
+            return false;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            state.drag = None;
+            return false;
+        }
+        if !drag.moved {
+            let delta = event.position - drag.origin;
+            if delta.x.abs().max(delta.y.abs()) < px(3.) {
+                return false;
+            }
+            drag.moved = true;
+        }
+        let anchor = drag.anchor.clone();
+        let granularity = drag.granularity;
+        let response = state.response;
+        let hit = state
+            .layouts
+            .values()
+            .filter(|f| f.response == response)
+            .min_by(|a, b| {
+                let distance = |f: &Fragment| {
+                    let bounds = f.layout.bounds();
+                    let dx = (bounds.left() - event.position.x)
+                        .max(px(0.))
+                        .max(event.position.x - bounds.right());
+                    let dy = (bounds.top() - event.position.y)
+                        .max(px(0.))
+                        .max(event.position.y - bounds.bottom());
+                    f32::from(dy) * 10000. + f32::from(dx)
+                };
+                distance(a).total_cmp(&distance(b))
+            });
+        if let Some(fragment) = hit {
+            let byte = fragment
+                .layout
+                .index_for_position(event.position)
+                .unwrap_or_else(|ix| ix);
+            let range = unit(&fragment.row_text, fragment.offset + byte, granularity);
+            let start = Position {
+                row: fragment.row,
+                byte: range.start,
+            };
+            let end = Position {
+                row: fragment.row,
+                byte: range.end,
+            };
+            let (anchor, head) = if start < anchor.start {
+                (anchor.end, start)
+            } else {
+                (anchor.start, end)
+            };
+            if state.anchor != Some(anchor) || state.head != Some(head) {
+                state.anchor = Some(anchor);
+                state.head = Some(head);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Ends a drag. Returns where it left the selection when it holds text.
+    pub(crate) fn finish(&self) -> Option<Marks> {
+        let mut state = self.0.borrow_mut();
+        state.drag.take()?;
+        state.menu = None;
+        (state.anchor != state.head).then_some((state.anchor, state.head))
+    }
+    /// Opens the menu if the selection is still where `finish` left it.
+    pub(crate) fn open_menu(&self, marks: Marks, fallback: Point<Pixels>) -> bool {
+        let mut state = self.0.borrow_mut();
+        if state.drag.is_some() || (state.anchor, state.head) != marks {
+            return false;
+        }
+        state.menu = Some(menu_anchor(&state).unwrap_or(fallback));
+        true
+    }
+    /// The selected text, given each row's key, response and full text.
+    pub(crate) fn text_of(
+        &self,
+        rows: impl IntoIterator<Item = ((usize, usize), usize, String)>,
+    ) -> Option<String> {
+        let state = self.0.borrow();
+        let (a, b) = (state.anchor?, state.head?);
+        if a == b {
+            return None;
+        }
+        let (a, b) = if a < b { (a, b) } else { (b, a) };
+        let mut parts = Vec::new();
+        for (key, response, text) in rows {
+            if key < a.row || key > b.row || response != state.response {
+                continue;
+            }
+            let start = if key == a.row { snap(&text, a.byte) } else { 0 };
+            let end = if key == b.row {
+                snap(&text, b.byte)
+            } else {
+                text.len()
+            };
+            if start <= end {
+                parts.push(text[start..end].to_owned())
+            }
+        }
+        let text = parts.join("\n").trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+}
+pub(crate) const MENU_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 /// The top centre of the selection's first line, as React anchors to the
 /// range's first client rect rather than the pointer.
 fn menu_anchor(state: &State) -> Option<Point<Pixels>> {
@@ -177,6 +319,14 @@ fn unit(text: &str, byte: usize, granularity: Granularity) -> Range<usize> {
     }
 }
 impl TextSelection {
+    /// The same selection for another row of the same response.
+    pub(crate) fn at_row(&self, row: (usize, usize)) -> Self {
+        let mut next = self.clone();
+        next.row = row;
+        next.offset = 0;
+        next.row_text = None;
+        next
+    }
     pub(crate) fn with_text(mut self, text: SharedString) -> Self {
         self.row_text = Some(text);
         self
@@ -220,7 +370,7 @@ impl TextSelection {
                     Granularity::Character
                 };
                 let range = unit(&row_text, selection.offset + byte, granularity);
-                let _ = selection.view.update(cx, |view, cx| {
+                {
                     let mut state = selection.state.0.borrow_mut();
                     let start = Position {
                         row: selection.row,
@@ -251,11 +401,11 @@ impl TextSelection {
                     });
                     state.menu = None;
                     drop(state);
-                    if let Some(focus) = &view.selection_focus {
+                    if let Some(focus) = &selection.focus {
                         window.focus(focus, cx)
                     }
-                    cx.notify();
-                });
+                    cx.notify(selection.host);
+                }
             })
             .child(SelectedText {
                 context: self.clone(),
@@ -381,16 +531,11 @@ impl TranscriptView {
         quote: bool,
         cx: &Context<Self>,
     ) -> Option<TextSelection> {
-        Some(TextSelection {
-            state: self.selection.clone(),
-            view: cx.weak_entity(),
-            row,
-            response,
-            offset: 0,
-            quote: quote && !self.document,
-            row_text: None,
-            cursor: gpui::CursorStyle::IBeam,
-        })
+        let mut context =
+            self.selection
+                .context(cx.entity_id(), self.selection_focus.clone(), row, response);
+        context.quote = quote && !self.document;
+        Some(context)
     }
     pub(super) fn move_selection(
         &mut self,
@@ -398,66 +543,8 @@ impl TranscriptView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut state = self.selection.0.borrow_mut();
-        let Some(drag) = state.drag.as_mut() else {
-            return;
-        };
-        if event.pressed_button != Some(MouseButton::Left) {
-            state.drag = None;
-            return;
-        }
-        if !drag.moved {
-            let delta = event.position - drag.origin;
-            if delta.x.abs().max(delta.y.abs()) < px(3.) {
-                return;
-            }
-            drag.moved = true;
-        }
-        let anchor = drag.anchor.clone();
-        let granularity = drag.granularity;
-        let response = state.response;
-        let hit = state
-            .layouts
-            .values()
-            .filter(|f| f.response == response)
-            .min_by(|a, b| {
-                let distance = |f: &Fragment| {
-                    let bounds = f.layout.bounds();
-                    let dx = (bounds.left() - event.position.x)
-                        .max(px(0.))
-                        .max(event.position.x - bounds.right());
-                    let dy = (bounds.top() - event.position.y)
-                        .max(px(0.))
-                        .max(event.position.y - bounds.bottom());
-                    f32::from(dy) * 10000. + f32::from(dx)
-                };
-                distance(a).total_cmp(&distance(b))
-            });
-        if let Some(fragment) = hit {
-            let byte = fragment
-                .layout
-                .index_for_position(event.position)
-                .unwrap_or_else(|ix| ix);
-            let range = unit(&fragment.row_text, fragment.offset + byte, granularity);
-            let start = Position {
-                row: fragment.row,
-                byte: range.start,
-            };
-            let end = Position {
-                row: fragment.row,
-                byte: range.end,
-            };
-            let (anchor, head) = if start < anchor.start {
-                (anchor.end, start)
-            } else {
-                (anchor.start, end)
-            };
-            if state.anchor != Some(anchor) || state.head != Some(head) {
-                state.anchor = Some(anchor);
-                state.head = Some(head);
-                drop(state);
-                cx.notify()
-            }
+        if self.selection.drag(event) {
+            cx.notify()
         }
     }
     pub(super) fn finish_selection(
@@ -466,69 +553,33 @@ impl TranscriptView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut state = self.selection.0.borrow_mut();
-        if state.drag.take().is_none() {
+        let Some(marks) = self.selection.finish() else {
             return;
-        }
-        state.menu = None;
-        let (anchor, head) = (state.anchor, state.head);
-        drop(state);
+        };
         cx.notify();
-        if anchor == head {
-            return;
-        }
         // Wait out a quick select-and-go before offering the menu, and drop
         // it if the selection moved on in the meantime.
         let fallback = event.position;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MENU_DELAY).await;
             let _ = this.update(cx, |this, cx| {
-                let mut state = this.selection.0.borrow_mut();
-                if state.drag.is_some() || state.anchor != anchor || state.head != head {
-                    return;
+                if this.selection.open_menu(marks, fallback) {
+                    cx.notify();
                 }
-                state.menu = Some(menu_anchor(&state).unwrap_or(fallback));
-                drop(state);
-                cx.notify();
             });
         })
         .detach();
     }
     pub(super) fn selected_text(&self) -> Option<String> {
-        let state = self.selection.0.borrow();
-        let (a, b) = (state.anchor?, state.head?);
-        if a == b {
-            return None;
-        }
-        let (a, b) = if a < b { (a, b) } else { (b, a) };
-        let mut parts = Vec::new();
-        for row in self.rows.iter().filter(|row| {
-            row.key >= a.row
-                && row.key <= b.row
-                && self.messages[row.message].start == state.response
-        }) {
+        self.selection.text_of(self.rows.iter().filter_map(|row| {
             let text = match &row.body {
                 Body::Markdown(md) => crate::chat::markdown::selection_text(md),
                 Body::Plain(text) => text.to_string(),
                 Body::Interjection(note) => note.text.clone(),
-                _ => continue,
+                _ => return None,
             };
-            let start = if row.key == a.row {
-                snap(&text, a.byte)
-            } else {
-                0
-            };
-            let end = if row.key == b.row {
-                snap(&text, b.byte)
-            } else {
-                text.len()
-            };
-            if start <= end {
-                parts.push(text[start..end].to_owned())
-            }
-        }
-        let text = parts.join("\n").trim().to_owned();
-        (!text.is_empty()).then_some(text)
+            Some((row.key, self.messages[row.message].start, text))
+        }))
     }
     pub(super) fn copy_selection(
         &mut self,
