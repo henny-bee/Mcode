@@ -13,9 +13,8 @@ pub(super) fn note(text: &'static str) -> AnyElement {
 }
 
 /// An MCP server (letter badge and a fold arrow, `open`) or a built-in tool
-/// (its icon), with a line above every row but the first.
+/// (its icon).
 pub(super) fn tool_row(
-    divider: bool,
     glyph: Option<&'static str>,
     open: Option<bool>,
     name: String,
@@ -33,7 +32,6 @@ pub(super) fn tool_row(
         .gap_2()
         .min_h(px(30.))
         .py(px(4.))
-        .when(divider, |d| d.border_t_1().border_color(stroke()))
         .map(|d| match glyph {
             Some(path) => d.child(icon(path, 14.).text_color(content(0.75))),
             None => d.child(
