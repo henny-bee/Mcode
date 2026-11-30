@@ -599,6 +599,8 @@ pub(crate) struct Shell {
     dock_drag: Option<terminal_dock::DockTabDrag>,
     /// The right panel's drawn width this frame, 0 while it is hidden.
     right_drawn: f32,
+    /// The OS window title last set, so it is sent only when it changes.
+    window_title: String,
     /// Classic: the corner tab opening out and the one folding away.
     corner_reveal: Option<crate::project::tabs::TabReveal>,
     dock_shifts: HashMap<gpui::EntityId, TabShift>,

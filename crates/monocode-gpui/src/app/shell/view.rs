@@ -4,6 +4,14 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.keep_visible_idle_agents(cx);
         self.sync_ui_scale(window, cx);
+        let title = window_title(
+            (!self.workspace.project.is_empty())
+                .then(|| self.project_label(&self.workspace.project)),
+        );
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         if self.mono_panes_unsettled(cx) {
             let this = cx.entity();
             window.defer(cx, move |window, cx| {
@@ -783,5 +791,23 @@ impl Render for Shell {
                     .children(chrome::window_chrome::resize_handles(window));
                 root
             })
+    }
+}
+
+/// The OS window title (taskbar, window list): the app, then the open
+/// project, so two windows can be told apart.
+fn window_title(project: Option<String>) -> String {
+    project.map_or_else(|| "MCode".into(), |name| format!("MCode - {name}"))
+}
+
+#[cfg(test)]
+mod title_tests {
+    #[test]
+    fn the_window_title_names_the_open_project() {
+        assert_eq!(
+            super::window_title(Some("gpui-agent-code".into())),
+            "MCode - gpui-agent-code"
+        );
+        assert_eq!(super::window_title(None), "MCode");
     }
 }
