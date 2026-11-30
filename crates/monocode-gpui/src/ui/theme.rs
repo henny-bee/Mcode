@@ -6,7 +6,9 @@ pub(crate) const CHAT: u32 = 0x141414;
 pub(crate) const TEXT: u32 = 0xebebeb;
 pub(crate) const MUTED: u32 = 0x969696;
 pub(crate) const ACCENT: u32 = 0x4da3f5;
-pub(crate) const COLUMN: f32 = 832.;
+/// The chat column's widest: transcript and docked composer. Narrower
+/// panes shrink it to fit.
+pub(crate) const COLUMN: f32 = 1480.;
 /// The transcript's side padding inside `COLUMN`: the docked composer's
 /// 10px inset, 1px border and 12px text padding, so prose lines up with the
 /// composer's text as it scrolls past.

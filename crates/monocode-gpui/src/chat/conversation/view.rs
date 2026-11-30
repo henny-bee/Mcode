@@ -630,7 +630,7 @@ impl Conversation {
             .child(
                 canvas(
                     move |bounds, _, cx| {
-                        let now = bounds.size.width < px(COMPOSER_COLUMN);
+                        let now = bounds.size.width < px(NARROW_PANE);
                         if now != narrow {
                             cx.defer(move |cx| {
                                 let _ = this.update(cx, |this, cx| {

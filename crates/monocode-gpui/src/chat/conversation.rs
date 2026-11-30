@@ -76,6 +76,9 @@ use view::{composer_surface, send_button};
 // Keep empty and docked composers aligned with the transcript column. Below
 // this width the empty session drops its title.
 const COMPOSER_COLUMN: f32 = COLUMN;
+/// Below this a blank chat docks its composer beside a pane. It predates the
+/// wider column, and narrow panes keep their old layout.
+const NARROW_PANE: f32 = 832.;
 const COMPOSER_RADIUS: f32 = 12.;
 // RUNTIME_MODE_LABEL and RUNTIME_MODE_HINT from the React session model,
 // with AccessPicker's icons; Full access is amber.
