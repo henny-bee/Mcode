@@ -470,10 +470,14 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         if prompt {
+            // Hover handlers run in reverse paint order, so moving down a
+            // prompt enters the next row before leaving the one above.
             if hovered {
                 self.hovered_prompt = Some(start);
-            } else if self.hovered_prompt == Some(start) {
+                self.hovered_prompt_row = Some(key);
+            } else if self.hovered_prompt_row == Some(key) {
                 self.hovered_prompt = None;
+                self.hovered_prompt_row = None;
             }
         } else if hovered {
             self.hover_rows.insert(key, turn);

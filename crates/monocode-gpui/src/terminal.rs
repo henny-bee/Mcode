@@ -712,15 +712,27 @@ fn foreground_label(master_fd: i32, shell_pid: u32) -> Option<String> {
     if pgrp <= 0 || pgrp == shell_pid as i32 {
         return None;
     }
+    let label = command_label(&process_args(pgrp)?)?;
+    (!is_shell_name(&label)).then_some(label)
+}
+/// A process's command line. Linux reads it from /proc: this runs every
+/// second while a terminal shows a command, and starting `ps` costs more.
+#[cfg(target_os = "linux")]
+fn process_args(pid: i32) -> Option<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let args = String::from_utf8_lossy(&raw).replace('\0', " ");
+    Some(args.trim().to_owned()).filter(|args| !args.is_empty())
+}
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_args(pid: i32) -> Option<String> {
     let output = std::process::Command::new("ps")
-        .args(["-p", &pgrp.to_string(), "-o", "args="])
+        .args(["-p", &pid.to_string(), "-o", "args="])
         .output()
         .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let label = command_label(String::from_utf8_lossy(&output.stdout).trim())?;
-    (!is_shell_name(&label)).then_some(label)
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 #[cfg(not(unix))]
 fn foreground_label(_: i32, _: u32) -> Option<String> {

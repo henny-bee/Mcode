@@ -108,34 +108,37 @@ impl TranscriptView {
         if let Some((anchor, ix)) = preview {
             let image = &images[ix];
             strip = strip.child(
-                popover(("step-image-preview", key * 64 + ix), Anchor::Slot(anchor))
-                    .side(Side::Top)
-                    .max_width(340.)
-                    .padding(6.)
-                    .child(
-                        div()
-                            .debug_selector(|| "step-image-preview".into())
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(
-                                gpui::img(image.path.clone())
-                                    .max_w(px(328.))
-                                    .max_h(px(240.))
-                                    .rounded(px(6.))
-                                    .object_fit(gpui::ObjectFit::Contain),
-                            )
-                            .child(
-                                div()
-                                    .px_1()
-                                    .flex()
-                                    .justify_between()
-                                    .text_size(px(12.))
-                                    .text_color(content(0.6))
-                                    .child(image.caption.clone())
-                                    .when(total > 1, |d| d.child(format!("{} of {total}", ix + 1))),
-                            ),
-                    ),
+                popover(
+                    SharedString::from(format!("step-image-preview-{key}-{ix}")),
+                    Anchor::Slot(anchor),
+                )
+                .side(Side::Top)
+                .max_width(340.)
+                .padding(6.)
+                .child(
+                    div()
+                        .debug_selector(|| "step-image-preview".into())
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            gpui::img(image.path.clone())
+                                .max_w(px(328.))
+                                .max_h(px(240.))
+                                .rounded(px(6.))
+                                .object_fit(gpui::ObjectFit::Contain),
+                        )
+                        .child(
+                            div()
+                                .px_1()
+                                .flex()
+                                .justify_between()
+                                .text_size(px(12.))
+                                .text_color(content(0.6))
+                                .child(image.caption.clone())
+                                .when(total > 1, |d| d.child(format!("{} of {total}", ix + 1))),
+                        ),
+                ),
             );
         }
         Some(strip.into_any_element())

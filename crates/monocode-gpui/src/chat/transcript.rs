@@ -425,7 +425,8 @@ pub(crate) struct TranscriptView {
     work_item_cards: user_links::Cards,
     source: Vec<Row>,
     source_bytes: usize,
-    attachment_images: HashMap<String, gpui::Entity<attachments::Photo>>,
+    /// Decoded thumbnails by tile key, with when each was last drawn.
+    attachment_images: HashMap<String, (gpui::Entity<attachments::Photo>, Instant)>,
     visuals: HashMap<usize, visuals::CachedVisual>,
     /// Visual ids the answers place in their prose.
     placed: HashSet<String>,
@@ -455,6 +456,9 @@ pub(crate) struct TranscriptView {
     hovered_turn: Option<(usize, Instant)>,
     /// The prompt message whose copy action shows.
     hovered_prompt: Option<usize>,
+    /// The prompt row whose hover set `hovered_prompt`. A long prompt spans
+    /// rows, and leaving one row must not hide the actions another row shows.
+    hovered_prompt_row: Option<(usize, usize)>,
     /// The prompt whose action strip the pointer is on. The strip hangs
     /// below the row's hitbox, so leaving the row must not hide it.
     hovered_prompt_actions: Option<usize>,

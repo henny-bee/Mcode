@@ -185,6 +185,10 @@ impl Photo {
                 Err(_) => (None, None),
             };
             let _ = this.update(cx, |this, cx| {
+                // A file costs nothing until decoded; count its pixels then.
+                if let Some((width, height)) = shape {
+                    this.bytes = this.bytes.max(width as usize * height as usize * 4);
+                }
                 this.shape = shape;
                 this.source = source;
                 cx.notify();
@@ -347,11 +351,15 @@ impl TranscriptView {
     ) -> gpui::Stateful<gpui::Div> {
         let photo = if let Some(origin) = Origin::of(file) {
             let key = format!("{key}-{ix}");
+            let now = Instant::now();
             let cached = self
                 .attachment_images
-                .get(&key)
-                .filter(|photo| photo.read(cx).matches(&origin, &file.mime))
-                .cloned();
+                .get_mut(&key)
+                .filter(|(photo, _)| photo.read(cx).matches(&origin, &file.mime))
+                .map(|(photo, drawn)| {
+                    *drawn = now;
+                    photo.clone()
+                });
             let photo = cached.unwrap_or_else(|| {
                 let mime = file.mime.clone();
                 let photo = cx.new(|cx| {
@@ -361,26 +369,12 @@ impl TranscriptView {
                         Photo::new(origin, mime, cx)
                     }
                 });
-                self.attachment_images.insert(key.clone(), photo.clone());
+                self.attachment_images
+                    .insert(key.clone(), (photo.clone(), now));
                 // Bound decoded image ownership while scrolling long histories.
-                while self.attachment_images.len() > 32
-                    || self
-                        .attachment_images
-                        .values()
-                        .map(|photo| photo.read(cx).bytes)
-                        .sum::<usize>()
-                        > 64 * 1024 * 1024
-                {
-                    let Some(old) = self
-                        .attachment_images
-                        .keys()
-                        .find(|old| **old != key)
-                        .cloned()
-                    else {
-                        break;
-                    };
-                    self.attachment_images.remove(&old);
-                }
+                evict_idle(&mut self.attachment_images, now, |photo| {
+                    photo.read(cx).bytes
+                });
                 photo
             });
             photo.into_any_element()
@@ -425,6 +419,37 @@ impl TranscriptView {
     }
 }
 
+/// Thumbnails a transcript keeps decoded, by count and by bytes.
+const MAX_TILES: usize = 32;
+const MAX_TILE_BYTES: usize = 64 << 20;
+/// Tiles drawn this recently stay past the caps: evicting one a strip still
+/// shows makes it decode again on the next frame and evict another.
+const KEEP_DRAWN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Drop the least recently drawn tiles until the cache fits its caps, never
+/// one drawn within `KEEP_DRAWN`.
+fn evict_idle<T>(
+    cache: &mut HashMap<String, (T, Instant)>,
+    now: Instant,
+    bytes: impl Fn(&T) -> usize,
+) {
+    loop {
+        let total: usize = cache.values().map(|(tile, _)| bytes(tile)).sum();
+        if cache.len() <= MAX_TILES && total <= MAX_TILE_BYTES {
+            return;
+        }
+        let Some(oldest) = cache
+            .iter()
+            .filter(|(_, (_, drawn))| now.duration_since(*drawn) >= KEEP_DRAWN)
+            .min_by_key(|(_, (_, drawn))| *drawn)
+            .map(|(key, _)| key.clone())
+        else {
+            return;
+        };
+        cache.remove(&oldest);
+    }
+}
+
 /// Splits a Mono chat message's files into the images shown whole above its
 /// bubble and the files that stay inside it.
 pub(super) fn split_photos(files: &[Attachment]) -> (Vec<Attachment>, Vec<Attachment>) {
@@ -436,6 +461,36 @@ pub(super) fn split_photos(files: &[Attachment]) -> (Vec<Attachment>, Vec<Attach
 
 #[cfg(test)]
 mod tests {
+    use std::{collections::HashMap, time::Instant};
+
+    #[test]
+    fn tiles_still_on_screen_are_never_evicted() {
+        let now = Instant::now();
+        let mut cache: HashMap<String, (usize, Instant)> =
+            (0..40).map(|ix| (format!("step-{ix}"), (0, now))).collect();
+        // A strip wider than the cap keeps every tile it draws.
+        super::evict_idle(&mut cache, now, |&bytes| bytes);
+        assert_eq!(cache.len(), 40);
+        // Once tiles go idle, the oldest leave first until the count fits.
+        let later = now + super::KEEP_DRAWN * 2;
+        for ix in 0..10 {
+            cache.get_mut(&format!("step-{ix}")).unwrap().1 = later;
+        }
+        let much_later = later + super::KEEP_DRAWN;
+        cache.get_mut("step-39").unwrap().1 = much_later;
+        super::evict_idle(&mut cache, much_later, |&bytes| bytes);
+        assert_eq!(cache.len(), super::MAX_TILES);
+        assert!((0..10).all(|ix| cache.contains_key(&format!("step-{ix}"))));
+        assert!(cache.contains_key("step-39"));
+        // The byte budget holds too.
+        let big = super::MAX_TILE_BYTES / 2 + 1;
+        let mut heavy: HashMap<String, (usize, Instant)> = HashMap::from([
+            ("a".into(), (big, now)),
+            ("b".into(), (big, now + super::KEEP_DRAWN)),
+        ]);
+        super::evict_idle(&mut heavy, now + super::KEEP_DRAWN * 3, |&bytes| bytes);
+        assert_eq!(heavy.keys().collect::<Vec<_>>(), ["b"]);
+    }
     #[test]
     fn photos_keep_their_shape_inside_the_photo_square() {
         assert_eq!(super::photo_size(Some((1920, 1080))), (240., 135.));

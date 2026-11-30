@@ -16,6 +16,8 @@ const POLL: Duration = Duration::from_secs(2);
 const RESUME_TTL: Duration = Duration::from_secs(30);
 /// A burst of writes settles into one read this long after the last.
 const SETTLE: Duration = Duration::from_millis(300);
+/// The least time between two reloads the file watcher starts.
+const RELOAD_GAP: Duration = Duration::from_millis(1500);
 /// Watched status still reads this often, in case an event went missing.
 const REPAIR: Duration = Duration::from_secs(30);
 
@@ -184,6 +186,9 @@ impl ProjectGit {
                 if this.update(cx, |this, cx| this.reload(cx)).is_err() {
                     return;
                 }
+                // A working agent changes files nonstop, and each reload starts
+                // about ten git processes; changes meanwhile wait for the next.
+                cx.background_executor().timer(RELOAD_GAP).await;
             }
         });
         let repair = cx.spawn(async move |this, cx| {

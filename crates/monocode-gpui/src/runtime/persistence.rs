@@ -7,6 +7,12 @@ use std::time::Instant;
 // still commit immediately, independently of this streaming debounce.
 const SHARED_SAVE_INTERVAL: Duration = Duration::from_millis(650);
 
+/// Each shared save rewrites the whole stored transcript, so a long one saves
+/// less often while streaming: one interval per 256 KB of text, at most seven.
+fn shared_interval(bytes: usize) -> Duration {
+    SHARED_SAVE_INTERVAL * (bytes / (256 << 10)).clamp(1, 7) as u32
+}
+
 pub(super) struct PendingSave {
     from: Option<usize>,
     context_dirty: bool,
@@ -78,6 +84,9 @@ impl PendingSave {
                 store.save_context_usage(session, context)?;
             }
         }
+        if !self.interval.is_zero() {
+            self.interval = shared_interval(transcript.rows.iter().map(|row| row.text.len()).sum());
+        }
         // Keep pending changes after a failed write so final cleanup retries.
         self.from = None;
         self.context_dirty = false;
@@ -135,6 +144,25 @@ mod tests {
         transcript.begin("assistant");
         store.write_rows(session.id, 0, &transcript.rows).unwrap();
         (Arc::new(Mutex::new(store)), session.id, transcript)
+    }
+
+    #[test]
+    fn long_transcripts_save_less_often_while_streaming() {
+        assert_eq!(shared_interval(0), SHARED_SAVE_INTERVAL);
+        assert_eq!(shared_interval(1 << 20), SHARED_SAVE_INTERVAL * 4);
+        assert_eq!(shared_interval(64 << 20), SHARED_SAVE_INTERVAL * 7);
+        let (store, id, mut transcript) = conversation();
+        let now = Instant::now();
+        let mut pending = PendingSave::new(true, now);
+        pending.changed(transcript.append(&"x".repeat(1 << 20)));
+        pending
+            .flush(&store, id, &transcript, &Default::default(), now)
+            .unwrap();
+        pending.changed(transcript.append("more"));
+        assert!(!pending.due(false, now + SHARED_SAVE_INTERVAL * 2));
+        assert!(pending.due(false, now + SHARED_SAVE_INTERVAL * 4));
+        // Boundaries still save at once.
+        assert!(pending.due(true, now));
     }
 
     #[test]

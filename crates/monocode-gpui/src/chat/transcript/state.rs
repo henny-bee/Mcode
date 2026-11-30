@@ -209,6 +209,7 @@ impl TranscriptView {
             mono_look: None,
             hovered_turn: None,
             hovered_prompt: None,
+            hovered_prompt_row: None,
             hovered_prompt_actions: None,
             hover_rows: HashMap::new(),
             entrances: HashMap::new(),

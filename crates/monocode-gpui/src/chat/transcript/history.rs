@@ -258,6 +258,14 @@ impl TranscriptView {
             }
         };
         map(&mut self.visuals, f);
+        // Placed visuals find their interpreter by the row that published it.
+        self.published = std::mem::take(&mut self.published)
+            .into_iter()
+            .filter_map(|(id, (at, document))| Some((id, (f(at)?, document))))
+            .collect();
+        // Strip keys mix rows with offset step keys; tiles rebuild their anchors.
+        self.image_anchors.clear();
+        self.hovered_image = None;
         map(&mut self.prepared_parsers, f);
         map(&mut self.entrances, f);
         map(&mut self.reactions, f);

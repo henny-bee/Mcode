@@ -140,8 +140,21 @@ impl TranscriptView {
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                this.copied = Some(start as u64);
+                let key = start as u64;
+                this.copied = Some(key);
                 cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(1500))
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.copied == Some(key) {
+                            this.copied = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
             })),
         );
         if let Some((anchor, title, detail)) = tooltip {

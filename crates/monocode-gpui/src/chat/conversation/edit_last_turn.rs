@@ -319,21 +319,35 @@ impl Conversation {
                 None => format!("“{text}”"),
             };
             let kind = Kind::from_id(&self.summary.provider);
-            let files = provider::restores_files(kind, rows, turn);
-            let preview = match changed_files(rows, turn) {
-                0 => preview,
-                1 => format!("{preview}\n\n1 file changed since this message."),
-                n => format!("{preview}\n\n{n} files changed since this message."),
-            };
-            self.confirm_cut(
-                "Rewind to this message?",
-                preview,
-                "Rewind",
-                files,
-                kind == Kind::Claude,
-                move |this, restore, cx| this.prepare_cut(turn, cut, restore, cx),
-                cx,
-            );
+            // Both counts parse every tool row after the message, outputs
+            // included; far back in a long chat that would freeze the window.
+            let later = rows[turn..].to_vec();
+            let scan = cx.background_executor().spawn(async move {
+                (
+                    provider::restores_files(kind, &later, 0),
+                    changed_files(&later, 0),
+                )
+            });
+            cx.spawn(async move |this, cx| {
+                let (files, changed) = scan.await;
+                let _ = this.update(cx, |this, cx| {
+                    let preview = match changed {
+                        0 => preview,
+                        1 => format!("{preview}\n\n1 file changed since this message."),
+                        n => format!("{preview}\n\n{n} files changed since this message."),
+                    };
+                    this.confirm_cut(
+                        "Rewind to this message?",
+                        preview,
+                        "Rewind",
+                        files,
+                        kind == Kind::Claude,
+                        move |this, restore, cx| this.prepare_cut(turn, cut, restore, cx),
+                        cx,
+                    );
+                });
+            })
+            .detach();
             return;
         }
         if cut == Cut::Edit {
@@ -857,10 +871,13 @@ impl Conversation {
                             this.attachments.clear();
                         }
                         this.summary.provider_id = Some(undo.edit.provider_id.clone());
-                        this.settings.turns = undo.turns;
+                        // The view dropped the cut replies' receipts; give them
+                        // back, or the next turn saves the map without them.
                         this.transcript.update(cx, |view, cx| {
+                            view.set_turns(undo.turns.clone());
                             view.replace_history(undo.edit.rows.clone(), cx)
                         });
+                        this.settings.turns = undo.turns;
                         this.summary.has_messages = true;
                         this.cut_notice("Rewind undone. Your files stay as they are.", false, cx);
                     }

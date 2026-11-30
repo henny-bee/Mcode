@@ -249,7 +249,19 @@ impl Store {
         id: i64,
         blocks: &[Value],
     ) -> Result<(), String> {
+        self.shared_store_blocks_with(id, blocks, &[])
+    }
+
+    /// Stores `blocks` and `extra` session fields in one row update: each
+    /// UPDATE rewrites the whole row, `blocks_json` included.
+    fn shared_store_blocks_with(
+        &self,
+        id: i64,
+        blocks: &[Value],
+        extra: &[(&str, Value)],
+    ) -> Result<(), String> {
         let original = self.persisted_session_id(id)?;
+        let mut fields = Vec::with_capacity(3 + extra.len());
         let (has_user, draft) = if let Some(from) = self.shared_window(id, &original)? {
             self.shared_store_indexed_blocks(&original, from, blocks)?;
             // Blocks before the window count too, and were never read.
@@ -260,7 +272,7 @@ impl Store {
                 |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
             ))?
         } else {
-            self.shared_patch(id, &[("blocks_json", json!(encode(&blocks)?))])?;
+            fields.push(("blocks_json", json!(encode(&blocks)?)));
             (
                 blocks.iter().any(|b| b["role"] == "user"),
                 blocks
@@ -268,13 +280,10 @@ impl Store {
                     .any(|b| b["role"] == "user" && b["draft"] == true),
             )
         };
-        self.shared_patch(
-            id,
-            &[
-                ("has_user_message", json!(has_user)),
-                ("is_draft", json!(draft)),
-            ],
-        )
+        fields.push(("has_user_message", json!(has_user)));
+        fields.push(("is_draft", json!(draft)));
+        fields.extend(extra.iter().cloned());
+        self.shared_patch(id, &fields)
     }
 
     /// Replace the window's blocks, from sequence `from` on. Earlier blocks are
@@ -447,7 +456,9 @@ impl Store {
             }
             next.retain(|b| !(b["draft"] == true && b["id"].as_str() == Some(message)));
         }
-        self.shared_store_blocks(id, &next)?;
+        let touched = [("updated_at", json!(crate::sys::time::now_ms()))];
+        let touched: &[(&str, Value)] = if rows.is_empty() { &[] } else { &touched };
+        self.shared_store_blocks_with(id, &next, touched)?;
         let mut next_queue = None;
         if let Some(message) = message_id {
             let field = self.shared_field("queued_messages_json", "'[]'");
@@ -463,9 +474,6 @@ impl Store {
             next_queue = Some(encoded);
         }
 
-        if !rows.is_empty() {
-            self.shared_patch(id, &[("updated_at", json!(crate::sys::time::now_ms()))])?;
-        }
         sql(tx.commit())?;
         if let Some(queue) = next_queue {
             self.shared

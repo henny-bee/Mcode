@@ -379,3 +379,11 @@ fn a_paste_is_marked_when_asked_and_its_end_marker_cannot_end_it_early() {
     );
     assert_eq!(paste_bytes("a\r\nb\nc", false), b"a\rb\rc".to_vec());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_command_line_reads_from_proc() {
+    let args = super::process_args(std::process::id() as i32).unwrap();
+    assert!(args.contains("monocode"), "{args}");
+    assert!(super::process_args(i32::MAX).is_none());
+}
