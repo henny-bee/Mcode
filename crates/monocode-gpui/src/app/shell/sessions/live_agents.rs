@@ -64,6 +64,7 @@ impl Shell {
                 }
                 let (tool, started_at, duration_ms) =
                     view.transcript.read(cx).live_turn(&view.summary.cwd);
+                let started_at = started_at.or(view.cli_turn_started());
                 let needs_approval = view.needs_approval();
                 Some(LiveAgent {
                     id: *id,

@@ -377,12 +377,14 @@ impl Conversation {
         let mut named = self.summary.has_messages;
         let follow = cx.spawn(async move |this, cx| {
             let mut session = session;
+            // The session file last read, its length then, and what it showed.
+            let mut turn: Option<(String, std::path::PathBuf, u64, bool)> = None;
             // ponytail: polls every few seconds; a file watcher if many idle
             // tabs make it show.
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let (account, bound) = (account.clone(), session.clone());
-                let (live, prompt) = cx
+                let (live, prompt, read) = cx
                     .background_executor()
                     .spawn(async move {
                         // A `/clear` or `/resume` typed in the CLI moves it to
@@ -392,11 +394,29 @@ impl Conversation {
                         let prompt = (!named)
                             .then(|| provider::claude_first_prompt(&account, &live))
                             .flatten();
-                        (live, prompt)
+                        // Read again only once the file grew or the CLI moved.
+                        let path = match &turn {
+                            Some((id, path, ..)) if *id == live => Some(path.clone()),
+                            _ => provider::claude_transcript(&account, &live),
+                        };
+                        let read = path.map(|path| {
+                            let len = std::fs::metadata(&path).map_or(0, |m| m.len());
+                            let running = match turn {
+                                Some((ref id, _, was, running)) if *id == live && was == len => {
+                                    running
+                                }
+                                _ => provider::claude_turn_running(&path).unwrap_or(false),
+                            };
+                            (live.clone(), path, len, running)
+                        });
+                        (live, prompt, read)
                     })
                     .await;
+                let running = read.as_ref().is_some_and(|read| read.3);
+                turn = read;
                 let followed = this.update(cx, |this, cx| {
                     this.claude_terminal_bound(&live, cx);
+                    this.cli_turn_seen(running, cx);
                     if let Some(prompt) = prompt {
                         this.claude_terminal_named(&prompt, cx);
                     }
@@ -414,6 +434,22 @@ impl Conversation {
             _events: events,
             _follow: follow,
         })
+    }
+
+    /// Starts or ends the CLI's turn as its session file shows it, so the
+    /// sidebar's Working card and marks follow a session run in the CLI.
+    fn cli_turn_seen(&mut self, running: bool, cx: &mut Context<Self>) {
+        let exited = self
+            .claude_terminal
+            .as_ref()
+            .is_some_and(|state| state.terminal.read(cx).exited);
+        let running = running && !exited;
+        if running == self.cli_turn.is_some() {
+            return;
+        }
+        self.cli_turn = running.then(monocode_core::sys::time::now_ms);
+        cx.emit(SessionChanged);
+        cx.notify();
     }
 
     /// Rebinds the tab to the session its running CLI moved to, so a restart
