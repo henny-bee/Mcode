@@ -61,11 +61,13 @@ impl Inbox {
         } else {
             content(0.5)
         };
+        let editor = self.comment_editor(&comment.id, cx);
         let document = self
             .comments
             .iter()
-            .find(|(cached, _)| cached.id == comment.id)
-            .map(|(_, document)| document.clone());
+            .position(|(cached, _)| cached.id == comment.id)
+            .map(|index| (index, self.comments[index].1.clone()))
+            .filter(|_| editor.is_none());
         let clamped = timeline
             && !self.expanded_comments.contains(&comment.id)
             && (comment.body.len() > 1200 || comment.body.lines().count() > 12);
@@ -122,6 +124,7 @@ impl Inbox {
                 d.child("·")
                     .child(div().text_color(rgb(0x4ade80)).child("Resolved"))
             })
+            .children(self.comment_edit_button(item, comment, cx))
             .when(!comment.created_at.is_empty(), |d| {
                 d.child("·").child(
                     action(
@@ -177,17 +180,23 @@ impl Inbox {
                             div()
                                 .id(format!("inbox-comment-body-{}", comment.id))
                                 .w_full()
-                                .when(clamped, |d| d.max_h(px(180.)).overflow_hidden())
-                                .when_some(document, |d, document| {
-                                    d.child(document::DocumentElement::new(
-                                        document,
-                                        if nested {
-                                            width
-                                        } else {
-                                            (width - px(26.)).max(px(1.))
-                                        },
-                                        clamped.then_some(px(180.)),
-                                    ))
+                                .when(clamped && editor.is_none(), |d| {
+                                    d.max_h(px(180.)).overflow_hidden()
+                                })
+                                .children(editor)
+                                .when_some(document, |d, (index, document)| {
+                                    d.child(
+                                        document::DocumentElement::new(
+                                            document,
+                                            if nested {
+                                                width
+                                            } else {
+                                                (width - px(26.)).max(px(1.))
+                                            },
+                                            clamped.then_some(px(180.)),
+                                        )
+                                        .selectable(self.comment_selection(index, cx)),
+                                    )
                                 }),
                         )
                         .when(expandable, |d| {

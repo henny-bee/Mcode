@@ -73,8 +73,14 @@ impl Conversation {
         !self.approvals.is_empty() || !self.questions.is_empty()
     }
 
+    /// A chat turn, or a turn the Claude Code CLI in this tab is running.
     pub(crate) fn responding(&self) -> bool {
-        self.busy && !self.stopping
+        (self.busy || self.cli_turn_started().is_some()) && !self.stopping
+    }
+
+    /// When the running CLI's turn began; None without one.
+    pub(crate) fn cli_turn_started(&self) -> Option<u64> {
+        self.cli_turn.filter(|_| self.claude_terminal.is_some())
     }
 
     pub(crate) fn sidebar_details(&self) -> Option<(SharedString, Option<String>)> {
@@ -436,6 +442,7 @@ impl Conversation {
             cancel: Arc::new(AtomicBool::new(false)),
             title_cancel: None,
             claude_terminal: None,
+            cli_turn: None,
             claude_start: None,
             switching_mode: false,
             resume: None,

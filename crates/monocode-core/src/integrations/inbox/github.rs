@@ -1,6 +1,11 @@
 //! GitHub Inbox models and parsers shared with the original implementation.
+mod edit;
 mod pr;
 mod thread;
+pub(super) use edit::{
+    git_github_assignable_for, git_github_edit_comment_for, git_github_edit_for,
+    git_github_labels_for,
+};
 use pr::{
     git_diff_full_context, github_pr_checks_args, parse_github_pr_checks,
     parse_github_pr_diff_meta, parse_github_pr_oids,
@@ -12,8 +17,9 @@ use std::{
 };
 use thread::{
     github_avatar_url, github_comment_input, github_url_from_output, parse_github_review_reply_url,
-    parse_github_work_item_thread, valid_github_node_id, with_temp_markdown,
-    GITHUB_ISSUE_THREAD_QUERY, GITHUB_PR_THREAD_QUERY, GITHUB_REVIEW_REPLY_MUTATION,
+    parse_github_work_item_full, parse_github_work_item_thread, valid_github_node_id,
+    with_temp_markdown, GITHUB_ISSUE_THREAD_QUERY, GITHUB_PR_THREAD_QUERY,
+    GITHUB_REVIEW_REPLY_MUTATION,
 };
 const MAX_PR_DIFF_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -56,6 +62,10 @@ pub struct GitHubWorkItemDetails {
     pub base_ref_name: String,
     pub head_ref_name: String,
     pub review_decision: String,
+    /// The GraphQL id edits are sent to.
+    pub node_id: String,
+    /// The signed-in user may change the title, text, labels and assignees.
+    pub editable: bool,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -74,6 +84,8 @@ pub struct GitHubWorkItemComment {
     pub resolved: bool,
     pub thread_id: String,
     pub replies: Vec<GitHubWorkItemComment>,
+    /// The signed-in user may change this comment.
+    pub editable: bool,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -342,6 +354,8 @@ fn parse_github_work_item_details(json: &str) -> Result<GitHubWorkItemDetails, S
         base_ref_name: row.base_ref_name,
         head_ref_name: row.head_ref_name,
         review_decision: row.review_decision.unwrap_or_default(),
+        node_id: String::new(),
+        editable: false,
     })
 }
 
@@ -351,6 +365,22 @@ pub(super) fn git_github_work_item_thread_for(
     kind: &str,
     number: i64,
 ) -> Result<GitHubWorkItemThread, String> {
+    let json = github_thread_json(root, repo, kind, number)?;
+    parse_github_work_item_thread(&json, kind)
+}
+
+/// The item's text and its discussion from one GraphQL request.
+pub(super) fn git_github_work_item_full_for(
+    root: &Path,
+    repo: &str,
+    kind: &str,
+    number: i64,
+) -> Result<(GitHubWorkItemDetails, GitHubWorkItemThread), String> {
+    let json = github_thread_json(root, repo, kind, number)?;
+    parse_github_work_item_full(&json, kind.trim())
+}
+
+fn github_thread_json(root: &Path, repo: &str, kind: &str, number: i64) -> Result<String, String> {
     let kind = kind.trim();
     if kind != "issue" && kind != "pr" {
         return Err("Unknown GitHub task kind".into());
@@ -367,7 +397,7 @@ pub(super) fn git_github_work_item_thread_for(
     let owner_field = format!("owner={owner}");
     let name_field = format!("name={name}");
     let number_field = format!("number={number}");
-    let json = gh_checked(
+    gh_checked(
         root,
         &[
             "api",
@@ -381,8 +411,7 @@ pub(super) fn git_github_work_item_thread_for(
             "-F",
             &number_field,
         ],
-    )?;
-    parse_github_work_item_thread(&json, kind)
+    )
 }
 
 pub(super) fn git_github_work_item_comment_for(

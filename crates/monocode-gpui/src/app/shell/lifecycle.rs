@@ -391,6 +391,7 @@ impl Shell {
             dock_tab_motion: Default::default(),
             dock_drag: None,
             right_drawn: 0.,
+            window_title: "MCode".into(),
             corner_reveal: None,
             dock_shifts: HashMap::new(),
             dock_skip_click: false,

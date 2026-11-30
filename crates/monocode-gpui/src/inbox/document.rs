@@ -1,24 +1,29 @@
 //! Flowing Inbox prose. The detail page owns scrolling; this is never a chat.
 use crate::{
-    chat::markdown::{self, MarkdownRow, Part, Tone, model},
+    chat::{
+        markdown::{self, MarkdownRow, Part, Tone, model},
+        transcript::selection::TextSelection,
+    },
     ui::theme::*,
 };
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, GlobalElementId,
-    Image, ImageCacheError, ImageFormat, InspectorElementId, LayoutId, Pixels, RenderImage, Role,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId, Image,
+    ImageCacheError, ImageFormat, InspectorElementId, LayoutId, Pixels, RenderImage, Role,
     SharedString, Style, TextStyle, Window, div, img, point, prelude::*, px, size,
 };
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{sync::Arc, time::Instant};
 
 enum Row {
-    Markdown(MarkdownRow, Pixels),
+    Markdown(Arc<MarkdownRow>, Pixels),
     Image { url: String, alt: String },
 }
 
 pub(super) struct InboxDocument {
     rows: Vec<Row>,
     layout: Option<Measurements>,
+    /// Prepared text of the rows drawn last frame, so frames reuse it.
+    cache: markdown::RenderCache,
     #[cfg(test)]
     measured: usize,
     #[cfg(test)]
@@ -27,11 +32,20 @@ pub(super) struct InboxDocument {
     code_rendered: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
+/// A document's rows, parsed off the UI thread and turned into an
+/// `InboxDocument` there.
+pub(super) struct Parsed(Vec<Row>);
+
 impl InboxDocument {
-    pub(super) fn new(text: String, cwd: PathBuf, _: &mut Context<Self>) -> Self {
+    #[cfg(test)]
+    pub(super) fn new(text: String, cwd: std::path::PathBuf, _: &mut gpui::Context<Self>) -> Self {
+        Self::from_parsed(Self::parse(&text, &cwd))
+    }
+
+    pub(super) fn parse(text: &str, cwd: &std::path::Path) -> Parsed {
         let mut spans = Vec::new();
         let mut open: Option<(usize, String, String)> = None;
-        for (event, range) in Parser::new_ext(&text, Options::all()).into_offset_iter() {
+        for (event, range) in Parser::new_ext(text, Options::all()).into_offset_iter() {
             match event {
                 Event::Start(Tag::Image { dest_url, .. }) => {
                     open = Some((range.start, dest_url.into_string(), String::new()));
@@ -53,14 +67,19 @@ impl InboxDocument {
             if range.start < at || range.end > text.len() {
                 continue;
             }
-            append_markdown(&mut rows, &text[at..range.start], &cwd);
+            append_markdown(&mut rows, &text[at..range.start], cwd);
             rows.push(Row::Image { url, alt });
             at = range.end;
         }
-        append_markdown(&mut rows, &text[at..], &cwd);
+        append_markdown(&mut rows, &text[at..], cwd);
+        Parsed(rows)
+    }
+
+    pub(super) fn from_parsed(Parsed(rows): Parsed) -> Self {
         Self {
             rows,
             layout: None,
+            cache: Default::default(),
             #[cfg(test)]
             measured: 0,
             #[cfg(test)]
@@ -82,7 +101,7 @@ fn append_markdown(rows: &mut Vec<Row>, text: &str, cwd: &std::path::Path) {
                 && let Part::Code {
                     fence: last,
                     lines: last_lines,
-                } = &mut previous.part
+                } = &mut Arc::make_mut(previous).part
                 && Arc::ptr_eq(fence, last)
                 && last_lines.end == lines.start
             {
@@ -103,7 +122,7 @@ fn append_markdown(rows: &mut Vec<Row>, text: &str, cwd: &std::path::Path) {
                     + 48.),
                 _ => px(0.),
             };
-            rows.push(Row::Markdown(row, code_width));
+            rows.push(Row::Markdown(Arc::new(row), code_width));
         }
     }
 }
@@ -156,7 +175,26 @@ impl InboxDocument {
         self.measured
     }
 
-    fn row(&self, ix: usize, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+    /// Each row's key and text, for copying a selection.
+    pub(super) fn selection_rows(&self) -> impl Iterator<Item = ((usize, usize), String)> + '_ {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, row)| match row {
+                Row::Markdown(row, _) => Some(((ix, 0), markdown::selection_text(row))),
+                Row::Image { .. } => None,
+            })
+    }
+
+    fn row(
+        &mut self,
+        ix: usize,
+        width: Pixels,
+        selection: Option<&TextSelection>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let selection = selection.map(|selection| selection.at_row((ix, 0)));
         let row = &self.rows[ix];
         match row {
             Row::Image { url, alt } => {
@@ -215,6 +253,7 @@ impl InboxDocument {
                         .child(CodeLines {
                             #[cfg(test)]
                             rendered: self.code_rendered.clone(),
+                            selection,
                             fence: fence.clone(),
                             lines: lines.clone(),
                             width: (*code_width).max(
@@ -233,7 +272,19 @@ impl InboxDocument {
                             ),
                         })
                         .into_any_element(),
-                    _ => markdown::body(row, id, Tone::Normal, None, Instant::now()),
+                    _ => {
+                        let source = row.clone();
+                        let prepared = self.cache.get((ix, 0), &source);
+                        markdown::selection::body_selected(
+                            &source,
+                            id,
+                            Tone::Normal,
+                            None,
+                            Instant::now(),
+                            selection,
+                            Some(&prepared),
+                        )
+                    }
                 };
                 div()
                     .w_full()
@@ -279,6 +330,7 @@ impl InboxDocument {
         &mut self,
         width: Pixels,
         limit: Option<Pixels>,
+        selection: Option<&TextSelection>,
         window: &mut Window,
         cx: &mut App,
     ) -> Pixels {
@@ -319,7 +371,7 @@ impl InboxDocument {
                 return limit.map_or(height, |limit| height.min(limit));
             }
             let measured = self
-                .row(ix, width, window, cx)
+                .row(ix, width, selection, window, cx)
                 .layout_as_root(
                     size(AvailableSpace::Definite(width), AvailableSpace::MinContent),
                     window,
@@ -343,6 +395,7 @@ pub(super) struct DocumentElement {
     document: Entity<InboxDocument>,
     width: Pixels,
     limit: Option<Pixels>,
+    selection: Option<TextSelection>,
 }
 impl DocumentElement {
     pub(super) fn new(
@@ -354,7 +407,13 @@ impl DocumentElement {
             document,
             width: width.max(px(1.)),
             limit,
+            selection: None,
         }
+    }
+    /// Lets the text be selected and copied as part of `selection`.
+    pub(super) fn selectable(mut self, selection: TextSelection) -> Self {
+        self.selection = Some(selection);
+        self
     }
 }
 impl IntoElement for DocumentElement {
@@ -380,7 +439,8 @@ impl Element for DocumentElement {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         let height = self.document.update(cx, |doc, cx| {
-            doc.measure(self.width, self.limit, window, cx)
+            doc.cache.begin_frame(&None, &None);
+            doc.measure(self.width, self.limit, self.selection.as_ref(), window, cx)
         });
         let mut style = Style::default();
         style.size.width = self.width.into();
@@ -421,7 +481,7 @@ impl Element for DocumentElement {
                 } else {
                     doc.layout.as_ref().unwrap().bottoms[ix - 1]
                 };
-                let mut child = doc.row(ix, self.width, window, cx);
+                let mut child = doc.row(ix, self.width, self.selection.as_ref(), window, cx);
                 child.layout_as_root(
                     size(
                         AvailableSpace::Definite(self.width),
@@ -464,7 +524,14 @@ struct CodeLines {
     fence: Arc<markdown::Fence>,
     lines: std::ops::Range<usize>,
     width: Pixels,
+    selection: Option<TextSelection>,
 }
+
+/// Fences up to this long build every line, so the whole fence can be
+/// selected; longer ones build only the visible lines and can't be.
+// shortcut: no selection in fences past this; give the selection a line
+// offset if long fences need copying.
+const SELECTABLE_LINES: usize = 200;
 impl IntoElement for CodeLines {
     type Element = Self;
     fn into_element(self) -> Self {
@@ -505,21 +572,29 @@ impl Element for CodeLines {
         if visible.size.height <= px(0.) || visible.size.width <= px(0.) {
             return None;
         }
-        let start = ((visible.top() - bounds.top()).as_f32() / 20.)
-            .floor()
-            .max(0.) as usize;
-        let end = (((visible.bottom() - bounds.top()).as_f32() / 20.).ceil() as usize)
-            .min(self.lines.len());
+        let whole = self.lines.len() <= SELECTABLE_LINES;
+        let (start, end) = if whole {
+            (0, self.lines.len())
+        } else {
+            (
+                ((visible.top() - bounds.top()).as_f32() / 20.)
+                    .floor()
+                    .max(0.) as usize,
+                (((visible.bottom() - bounds.top()).as_f32() / 20.).ceil() as usize)
+                    .min(self.lines.len()),
+            )
+        };
         #[cfg(test)]
         {
             self.rendered.set(end - start);
         }
-        let mut body = markdown::code_lines(
+        let mut body = markdown::selection::code_lines_selected(
             &self.fence,
             self.lines.start + start..self.lines.start + end,
             None,
             "",
             false,
+            self.selection.clone().filter(|_| whole),
         )
         .into_any_element();
         body.layout_as_root(
@@ -557,6 +632,7 @@ impl Element for CodeLines {
 mod tests {
     use super::*;
     use gpui::{Render, ScrollHandle, TestAppContext, WindowBounds, WindowHandle, WindowOptions};
+    use std::path::PathBuf;
 
     struct Fixture {
         document: Entity<InboxDocument>,
@@ -573,7 +649,11 @@ mod tests {
                         .w_full()
                         .flex()
                         .flex_col()
-                        .children((0..doc.rows.len()).map(|ix| doc.row(ix, self.width, window, cx)))
+                        .children(
+                            (0..doc.rows.len())
+                                .map(|ix| doc.row(ix, self.width, None, window, cx))
+                                .collect::<Vec<_>>(),
+                        )
                         .into_any_element()
                 })
             } else {

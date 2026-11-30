@@ -329,3 +329,108 @@ fn toolbar_icons_have_explicit_ink_and_the_original_distinct_assets() {
         assert!(std::str::from_utf8(&bytes).unwrap().contains("<svg"));
     }
 }
+
+struct Selectable {
+    inbox: Entity<Inbox>,
+    item: Item,
+}
+impl Render for Selectable {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.inbox.update(cx, |inbox, cx| {
+            let summary = inbox.summary_view(&self.item, window, cx);
+            let page = div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(summary)
+                .into_any_element();
+            inbox.selection_host(page, cx)
+        })
+    }
+}
+#[gpui::test]
+fn dragging_over_the_description_selects_it_and_ctrl_c_copies_it(cx: &mut TestAppContext) {
+    cx.update(crate::ui::input::bind);
+    let window = cx.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(1100.), px(700.)),
+                ))),
+                ..Default::default()
+            },
+            |_, cx| {
+                cx.new(|cx| {
+                    let item = Item {
+                        provider: "github".into(),
+                        kind: "issue".into(),
+                        number: 41,
+                        title: "Window title".into(),
+                        ..Default::default()
+                    };
+                    let inbox = cx.new(|cx| {
+                        let store = Arc::new(Mutex::new(
+                            monocode_core::store::Store::open(std::path::Path::new(":memory:"))
+                                .unwrap(),
+                        ));
+                        let mut view =
+                            Inbox::new_inner(store, vec![], PathBuf::from("/repo"), false, cx);
+                        view.snapshot.items = vec![item.clone()];
+                        view.selected = Some(item.key());
+                        let body = "Every window has the title MCode".to_string();
+                        view.document = Some(cx.new(|cx| {
+                            document::InboxDocument::new(body.clone(), PathBuf::from("/repo"), cx)
+                        }));
+                        view.details = Some(Details {
+                            body,
+                            ..Default::default()
+                        });
+                        view.thread = Some(Thread::default());
+                        view.rebuild_activity();
+                        view
+                    });
+                    Selectable { inbox, item }
+                })
+            },
+        )
+        .unwrap()
+    });
+    cx.run_until_parked();
+    for _ in 0..2 {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+    }
+    let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+    let bounds = visual.debug_bounds("inbox-description").unwrap();
+    let start = bounds.origin + point(px(1.), px(12.));
+    let end = bounds.origin + point(bounds.size.width - px(2.), px(12.));
+    visual.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+    visual.simulate_mouse_move(end, Some(gpui::MouseButton::Left), Default::default());
+    visual.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
+    visual.run_until_parked();
+    let selected = window
+        .update(visual, |view, _, cx| view.inbox.read(cx).selected_text(cx))
+        .unwrap();
+    assert_eq!(
+        selected.as_deref(),
+        Some("Every window has the title MCode")
+    );
+    visual.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    });
+    assert_eq!(
+        visual.read_from_clipboard().and_then(|item| item.text()),
+        Some("Every window has the title MCode".to_string())
+    );
+    visual.simulate_keystrokes("escape");
+    let cleared = window
+        .update(visual, |view, _, cx| view.inbox.read(cx).selected_text(cx))
+        .unwrap();
+    assert_eq!(cleared, None, "Esc clears the selection first");
+}

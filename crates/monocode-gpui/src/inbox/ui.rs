@@ -1,7 +1,9 @@
 mod detail;
 mod dialogs;
 mod discussion;
+pub(super) mod edit;
 mod list;
+mod select;
 use super::*;
 use crate::ui::popover::{Align, Anchor, popover};
 use gpui::{
@@ -322,6 +324,7 @@ impl gpui::Render for Inbox {
         }
         let list = self.list_view(cx);
         let detail = self.detail_view(window, cx);
+        let detail = self.selection_host(detail, cx);
         div()
             .id("inbox-view")
             .role(Role::Group)
@@ -396,6 +399,7 @@ impl gpui::Render for Inbox {
             .when(self.connections_open, |d| d.child(self.connection_menu(cx)))
             .when(self.project_picker, |d| d.child(self.project_menu(cx)))
             .when(self.action_menu, |d| d.child(self.action_menu_view(cx)))
+            .children(self.picker_menu(cx))
             .when(self.connect_provider.is_some(), |d| {
                 d.child(crate::ui::modal::window_overlay(
                     window,

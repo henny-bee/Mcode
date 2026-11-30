@@ -1,5 +1,5 @@
-//! The "In this chat" tab: one box per kind of thing the chat used, each
-//! left out while it has nothing to show.
+//! The "In this chat" tab: one section per kind of thing the chat used,
+//! each left out while it has nothing to show.
 use super::rows::*;
 use super::*;
 use crate::chat::claude::activity::{Background, Todo};
@@ -29,7 +29,12 @@ impl ClaudePanel {
         if boxes.is_empty() {
             out.push(note("Nothing used in this chat yet."));
         }
-        out.extend(boxes);
+        for (ix, section) in boxes.into_iter().enumerate() {
+            if ix > 0 {
+                out.push(divider());
+            }
+            out.push(section);
+        }
         out
     }
 
@@ -97,26 +102,20 @@ impl ClaudePanel {
             return None;
         }
         let mut rows = Vec::new();
-        for (ix, (server, tools)) in mcp.iter().enumerate() {
+        for (server, tools) in mcp {
             let key = format!("mcp:{server}");
             let open = self.open.contains(&key);
             let total = tools.iter().map(|(_, n)| n).sum::<u32>();
             rows.push(
-                tool_row(
-                    ix > 0,
-                    None,
-                    Some(open),
-                    activity::server_name(server),
-                    total,
-                )
-                .id(SharedString::from(key.clone()))
-                .role(Role::Button)
-                .aria_expanded(open)
-                .rounded_md()
-                .hover(|s| s.bg(content(0.05)))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle(key.clone(), cx)))
-                .into_any_element(),
+                tool_row(None, Some(open), activity::server_name(server), total)
+                    .id(SharedString::from(key.clone()))
+                    .role(Role::Button)
+                    .aria_expanded(open)
+                    .rounded_md()
+                    .hover(|s| s.bg(content(0.05)))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(key.clone(), cx)))
+                    .into_any_element(),
             );
             if open {
                 rows.extend(tools.iter().map(|(tool, n)| {
@@ -148,8 +147,8 @@ impl ClaudePanel {
         if tools.is_empty() {
             return None;
         }
-        let rows = tools.iter().enumerate().map(|(ix, (name, calls))| {
-            tool_row(ix > 0, Some(tool_icon(name)), None, name.clone(), *calls).into_any_element()
+        let rows = tools.iter().map(|(name, calls)| {
+            tool_row(Some(tool_icon(name)), None, name.clone(), *calls).into_any_element()
         });
         Some(self.section(
             "tools",
@@ -170,14 +169,13 @@ impl ClaudePanel {
             return None;
         }
         let now = monocode_core::sys::time::now_ms() as i64;
-        let rows = background.iter().enumerate().map(|(ix, task)| {
+        let rows = background.iter().map(|task| {
             div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .min_h(px(34.))
                 .py(px(4.))
-                .when(ix > 0, |d| d.border_t_1().border_color(stroke()))
                 .child(icon(tool_icon(&task.tool), 14.).text_color(content(0.75)))
                 .child(
                     div()
@@ -381,7 +379,7 @@ impl ClaudePanel {
         ))
     }
 
-    /// A card with an icon, title, count and fold arrow over its rows.
+    /// An icon, title, count and fold arrow over its rows, with no frame.
     fn section(
         &self,
         key: &'static str,
@@ -396,11 +394,6 @@ impl ClaudePanel {
         div()
             .debug_selector(|| format!("claude-box-{key}"))
             .mx_3()
-            .mb_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(stroke())
-            .bg(content(0.03))
             .flex()
             .flex_col()
             .child(
@@ -446,16 +439,7 @@ impl ClaudePanel {
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(fold.clone(), cx))),
             )
             .when(!folded, |d| {
-                d.child(
-                    div()
-                        .mx(px(10.))
-                        .py_1()
-                        .border_t_1()
-                        .border_color(stroke())
-                        .flex()
-                        .flex_col()
-                        .children(rows),
-                )
+                d.child(div().mx(px(10.)).pb_1().flex().flex_col().children(rows))
             })
             .into_any_element()
     }
@@ -515,6 +499,16 @@ fn title() -> AnyElement {
         .into_any_element()
 }
 
+/// The one line between two neighbouring sections.
+fn divider() -> AnyElement {
+    div()
+        .mx_3()
+        .my_1()
+        .h(px(1.))
+        .bg(stroke())
+        .into_any_element()
+}
+
 /// How full the main chat's context is: white, amber past 70%, red past 90%.
 fn context_box(used: u64, window: u64) -> AnyElement {
     let ratio = (used as f32 / window.max(1) as f32).min(1.);
@@ -528,14 +522,9 @@ fn context_box(used: u64, window: u64) -> AnyElement {
     let format = monocode_core::session::context::format_tokens;
     div()
         .mx_3()
-        .mb_2()
         .px(px(10.))
         .pt(px(10.))
         .pb(px(12.))
-        .rounded_lg()
-        .border_1()
-        .border_color(stroke())
-        .bg(content(0.03))
         .debug_selector(|| "claude-box-context-window".into())
         .id("claude-context-window")
         .role(Role::Meter)
