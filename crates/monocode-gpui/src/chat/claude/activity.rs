@@ -89,8 +89,6 @@ pub(crate) struct Snapshot {
     pub cost: f64,
     pub tokens: u64,
     pub agent_tokens: u64,
-    pub started: i64,
-    pub last: i64,
     pub todos: Vec<Todo>,
     /// MCP servers by first use, each with its tools and their call counts.
     pub mcp: Vec<(String, Vec<(String, u32)>)>,
@@ -238,8 +236,6 @@ impl Tracker {
             cost: logs().map(Log::cost).sum(),
             tokens: logs().map(Log::tokens).sum(),
             agent_tokens,
-            started: self.main.first,
-            last: logs().map(|log| log.last).max().unwrap_or(0),
             todos: tasks(account, &self.session)
                 .or_else(|| self.main.todos.clone())
                 .unwrap_or_default(),
