@@ -69,9 +69,15 @@ fn a_refused_cut_says_why_above_the_composer_and_cancel_stops_a_running_one(
         // Sending ends the notice.
         chat.editing_last_turn.message_sent();
         assert!(chat.editing_last_turn.notice.is_none());
+        assert!(chat.cut_notice_bar(cx).is_none());
         // Cancel edit reaches a cut that is still running.
         let flag = Arc::new(AtomicBool::new(false));
         chat.editing_last_turn.active = true;
+        chat.status = "Rewinding…".into();
+        assert!(
+            chat.cut_notice_bar(cx).is_some(),
+            "a running cut shows its progress above the composer"
+        );
         chat.editing_last_turn.cancel = Some(flag.clone());
         assert!(chat.cancel_edit_last_turn(false, cx));
         assert!(flag.load(Ordering::SeqCst));
