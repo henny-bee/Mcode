@@ -25,7 +25,7 @@ impl ClaudePanel {
         .into_iter()
         .flatten()
         .collect();
-        let mut out = vec![title()];
+        let mut out = Vec::new();
         if boxes.is_empty() {
             out.push(note("Nothing used in this chat yet."));
         }
@@ -477,26 +477,6 @@ impl ClaudePanel {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ClaudePanelEvent::Open(open.clone()))))
             .into_any_element()
     }
-}
-
-/// The tab's own heading.
-fn title() -> AnyElement {
-    div()
-        .h(px(40.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .child(icon("lucide-message-circle", 16.).text_color(content(0.85)))
-        .child(
-            div()
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(content(0.92))
-                .child("In this chat"),
-        )
-        .into_any_element()
 }
 
 /// The one line between two neighbouring sections.
