@@ -9,7 +9,7 @@ use crate::ui::files::DraggedFile;
 use crate::{
     chat::claude::panels::{ClaudeActivity, ClaudePanel, ClaudePanelEvent, ClaudeTab},
     project::search::{ProjectSearch, SearchEvent},
-    runtime::git_status::{GitChanged, ProjectGit},
+    runtime::git_status::{FilesChanged, GitChanged, ProjectGit},
     ui::panel::*,
     ui::{
         file_icons::file_type_icon,
@@ -253,6 +253,13 @@ impl Explorer {
         });
         let subscriptions = vec![
             cx.subscribe(&git, |this, _, _: &GitChanged, cx| this.git_changed(cx)),
+            // Git status misses files in untracked folders, empty folders and
+            // folders outside a repository; the watcher sees them all.
+            cx.subscribe(&git, |this, _, _: &FilesChanged, cx| {
+                if this.enabled {
+                    this.refresh_loaded(cx);
+                }
+            }),
             cx.observe(&git, |this, _, cx| {
                 // Git colours follow every status read.
                 if this.enabled {
