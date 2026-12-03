@@ -66,8 +66,9 @@ pub fn forget_session(kind: Kind, provider_id: &str, account_id: &str, cwd: &Pat
     }
 }
 pub use rewind::{
-    claude_first_prompt, claude_live_session, claude_resume, claude_session, claude_transcript,
-    restore_files_only, restores_files, rewind_to, supports_fork, supports_rewind, RewindError,
+    claude_first_prompt, claude_live_busy, claude_live_session, claude_resume, claude_session,
+    claude_transcript, restore_files_only, restores_files, rewind_to, supports_fork,
+    supports_rewind, RewindError,
 };
 /// An id for a Claude session that has not been started yet.
 pub fn claude_session_id() -> String {

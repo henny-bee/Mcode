@@ -273,8 +273,8 @@ pub(crate) struct Conversation {
     worktree_name_cancel: Option<Arc<AtomicBool>>,
     /// The Claude Code CLI shown in place of the chat.
     claude_terminal: Option<claude_terminal::State>,
-    /// When the CLI's current turn was first seen running, read from its
-    /// session file; None while it waits for a prompt.
+    /// When the CLI's current turn was first seen running, as the CLI reports
+    /// it; None while it waits for a prompt or for you.
     cli_turn: Option<u64>,
     /// A CLI start still looking things up (Ok), or why the last one failed.
     claude_start: Option<Result<gpui::Task<()>, String>>,

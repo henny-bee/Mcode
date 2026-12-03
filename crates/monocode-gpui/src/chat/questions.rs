@@ -6,7 +6,12 @@ use gpui::{
     Focusable, Hsla, MouseButton, Role, Subscription, Window, canvas, div, prelude::*, px,
 };
 use monocode_core::session::agent::Question;
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+mod images;
 
 /// Crossfade between the composer and the card.
 const FADE: Duration = Duration::from_millis(200);
@@ -31,6 +36,12 @@ pub(crate) struct QuestionCard {
     request: Question,
     selected: Vec<Vec<String>>,
     fields: Vec<Entity<input::Input>>,
+    /// Images attached to each question. Providers take answers as text, so
+    /// each goes in as its path and the agent opens it.
+    images: Vec<Vec<PathBuf>>,
+    /// Where pasted images are saved: the chat's attachments folder.
+    image_dir: PathBuf,
+    image_error: Option<String>,
     focus: FocusHandle,
     focused: bool,
     step: usize,
@@ -49,7 +60,7 @@ impl Focusable for QuestionCard {
     }
 }
 impl QuestionCard {
-    pub(crate) fn new(request: Question, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(request: Question, image_dir: PathBuf, cx: &mut Context<Self>) -> Self {
         let fields: Vec<_> = request
             .items
             .iter()
@@ -85,6 +96,7 @@ impl QuestionCard {
             })
         }));
         let selected = vec![Vec::new(); request.items.len()];
+        let images = vec![Vec::new(); request.items.len()];
         let clock = request.auto_resolve_at.map(|_| {
             cx.spawn(async move |this, cx| {
                 loop {
@@ -105,6 +117,9 @@ impl QuestionCard {
             request,
             selected,
             fields,
+            images,
+            image_dir,
+            image_error: None,
             focus: cx.focus_handle(),
             focused: false,
             step: 0,
@@ -168,12 +183,19 @@ impl QuestionCard {
                     }
                     answers.push(text.to_owned());
                 }
+                // `/tmp/shot.png` -> `[Image: /tmp/shot.png]`
+                answers.extend(
+                    self.images[ix]
+                        .iter()
+                        .map(|path| format!("[Image: {}]", path.display())),
+                );
                 answers
             })
             .collect()
     }
     fn answered(&self, ix: usize, cx: &App) -> bool {
         !self.selected[ix].is_empty()
+            || !self.images[ix].is_empty()
             || (self.request.items[ix].allow_custom
                 && !self.fields[ix].read(cx).content.trim().is_empty())
     }
@@ -204,6 +226,8 @@ impl QuestionCard {
         self.keep_open(cx);
         let ix = self.step;
         self.selected[ix].clear();
+        self.images[ix].clear();
+        self.image_error = None;
         self.fields[ix].update(cx, |field, cx| field.set_text(String::new(), cx));
         self.advance(cx);
     }
@@ -245,11 +269,16 @@ impl QuestionCard {
             return;
         }
         let modifiers = &event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        // The field's own Paste is caught in `render`; this is the card focused.
+        if (modifiers.platform || modifiers.control) && key == "v" && self.paste_images(cx) {
+            cx.stop_propagation();
+            return;
+        }
         if modifiers.platform || modifiers.control || modifiers.alt {
             return;
         }
         let count = self.request.items[ix].options.len();
-        let key = event.keystroke.key.as_str();
         match key {
             "down" | "up" if count > 0 => {
                 let next = match (self.highlighted, key) {
@@ -469,11 +498,11 @@ impl QuestionCard {
         let item = &self.request.items[ix];
         let field = &self.fields[ix];
         let typing = field.focus_handle(cx).is_focused(window);
-        let ready = self.answered(ix, cx);
-        let last = ix + 1 == self.request.items.len();
         // Single choices advance on click; a typed or multiple answer needs a
-        // button. A revisited page offers the way forward too.
-        let proceed = ready && (item.multiple || typing || ix < self.reached || !item.allow_custom);
+        // button. It must not depend on the field's focus: pressing the mouse
+        // on it blurs the field, and the click would land on nothing.
+        let proceed = self.answered(ix, cx);
+        let last = ix + 1 == self.request.items.len();
         div()
             .m(px(6.))
             .mt(px(4.))
@@ -491,6 +520,11 @@ impl QuestionCard {
                     false,
                 ))
                 .child(div().flex_1().min_w_0().child(field.clone()))
+                .child(
+                    icon_button("question-attach-image", "Attach images", "image-add")
+                        .debug_selector(|| "question-attach-image".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_images(cx))),
+                )
             })
             .when(!item.allow_custom, |d| {
                 d.child(
@@ -636,6 +670,12 @@ impl Render for QuestionCard {
             .key_context("QuestionCard")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            // Before the field pastes text: an image becomes an attachment.
+            .capture_action(cx.listener(|this, _: &input::Paste, _, cx| {
+                if this.paste_images(cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .role(Role::Group)
             .aria_label(self.notification_label().to_owned())
             .relative()
@@ -687,6 +727,7 @@ impl Render for QuestionCard {
                     .child(page),
             )
             .child(self.header_controls(cx))
+            .children(self.image_chips(cx))
             .child(self.footer(window, cx))
     }
 }
@@ -797,120 +838,4 @@ impl Overlay {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::{TestAppContext, VisualTestContext};
-    use monocode_core::session::agent::{QuestionItem, QuestionOption};
-    use std::{cell::RefCell, rc::Rc};
-
-    type Replies = Rc<RefCell<Vec<Option<Vec<Vec<String>>>>>>;
-
-    fn option(label: &str) -> QuestionOption {
-        QuestionOption {
-            id: label.to_lowercase(),
-            label: label.into(),
-            description: String::new(),
-        }
-    }
-    fn card(cx: &mut TestAppContext) -> (gpui::WindowHandle<QuestionCard>, Replies, Subscription) {
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let request = Question {
-            id: "r".into(),
-            title: "A question".into(),
-            auto_resolve_at: None,
-            items: vec![
-                QuestionItem {
-                    id: "one".into(),
-                    prompt: "Choose one".into(),
-                    multiple: false,
-                    allow_custom: true,
-                    options: vec![option("First"), option("Second")],
-                },
-                QuestionItem {
-                    id: "many".into(),
-                    prompt: "Choose several".into(),
-                    multiple: true,
-                    allow_custom: true,
-                    options: vec![option("A"), option("B")],
-                },
-            ],
-        };
-        let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |_, cx| {
-                cx.new(|cx| QuestionCard::new(request, cx))
-            })
-            .unwrap()
-        });
-        let replies = Rc::new(RefCell::new(Vec::new()));
-        let output = replies.clone();
-        let events = window
-            .update(cx, |_, _, cx| {
-                cx.subscribe(&cx.entity(), move |_, _, reply: &Answered, _| {
-                    output.borrow_mut().push(reply.answers.clone())
-                })
-            })
-            .unwrap();
-        (window, replies, events)
-    }
-    fn click(visual: &mut VisualTestContext, selector: &'static str) {
-        visual.refresh().unwrap();
-        let bounds = visual.debug_bounds(selector).unwrap();
-        visual.simulate_click(bounds.center(), Default::default());
-        visual.refresh().unwrap();
-    }
-    #[gpui::test]
-    fn single_choices_advance_and_multiple_choices_submit_together(cx: &mut TestAppContext) {
-        let (window, replies, _events) = card(cx);
-        let visual = &mut VisualTestContext::from_window(window.into(), cx);
-        click(visual, "question-option-0-1");
-        window
-            .update(visual, |card, _, _| assert_eq!(card.step, 1))
-            .unwrap();
-        assert!(visual.debug_bounds("question-continue").is_none());
-        click(visual, "question-option-1-0");
-        click(visual, "question-option-1-1");
-        click(visual, "question-prev");
-        window
-            .update(visual, |card, _, cx| {
-                assert_eq!(card.step, 0);
-                assert_eq!(card.answers(cx), vec![vec!["Second"], vec!["A", "B"]]);
-            })
-            .unwrap();
-        click(visual, "question-next");
-        assert!(replies.borrow().is_empty());
-        click(visual, "question-continue");
-        assert_eq!(
-            *replies.borrow(),
-            vec![Some(vec![
-                vec!["Second".to_owned()],
-                vec!["A".to_owned(), "B".to_owned()]
-            ])]
-        );
-    }
-    #[gpui::test]
-    fn typed_answers_replace_single_choices_and_skipping_everything_declines(
-        cx: &mut TestAppContext,
-    ) {
-        let (window, replies, _events) = card(cx);
-        let visual = &mut VisualTestContext::from_window(window.into(), cx);
-        click(visual, "question-option-0-0");
-        click(visual, "question-prev");
-        window
-            .update(visual, |card, _, cx| {
-                card.fields[0].update(cx, |field, cx| field.set_text("Custom one".into(), cx));
-                card.fields[1].update(cx, |field, cx| field.set_text("Custom extra".into(), cx));
-                card.selected[1] = vec!["A".into()];
-                assert_eq!(
-                    card.answers(cx),
-                    vec![vec!["Custom one"], vec!["A", "Custom extra"]]
-                );
-                card.selected = vec![Vec::new(); 2];
-                card.fields[0].update(cx, |field, cx| field.set_text(String::new(), cx));
-                card.fields[1].update(cx, |field, cx| field.set_text(String::new(), cx));
-            })
-            .unwrap();
-        click(visual, "question-skip");
-        click(visual, "question-skip");
-        assert_eq!(*replies.borrow(), vec![None]);
-    }
-}
+mod tests;

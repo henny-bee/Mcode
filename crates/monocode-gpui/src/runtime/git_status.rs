@@ -23,6 +23,10 @@ const REPAIR: Duration = Duration::from_secs(30);
 
 /// A disk or Git change: Changes, History and the Explorer reread.
 pub(crate) struct GitChanged;
+/// Something changed on disk, even where Git status stays the same: a file in
+/// an untracked folder, an empty folder, a folder outside any repository.
+/// The Explorer rereads the folders it shows.
+pub(crate) struct FilesChanged;
 
 #[derive(Default, Clone, PartialEq)]
 pub(crate) struct StatusMap {
@@ -88,6 +92,7 @@ pub(crate) struct ProjectGit {
     poll: Option<[Task<()>; 2]>,
 }
 impl EventEmitter<GitChanged> for ProjectGit {}
+impl EventEmitter<FilesChanged> for ProjectGit {}
 
 impl ProjectGit {
     pub(crate) fn new(project: String, cx: &mut Context<Self>) -> Self {
@@ -172,10 +177,14 @@ impl ProjectGit {
                     crate::runtime::fs_watch::watch(&roots)
                 })
                 .await;
+            let changed = |this: &mut Self, cx: &mut Context<Self>| {
+                cx.emit(FilesChanged);
+                this.reload(cx);
+            };
             let Some((_watch, changes)) = watch else {
                 loop {
                     cx.background_executor().timer(POLL).await;
-                    if this.update(cx, |this, cx| this.reload(cx)).is_err() {
+                    if this.update(cx, changed).is_err() {
                         return;
                     }
                 }
@@ -183,7 +192,7 @@ impl ProjectGit {
             while changes.recv().await.is_ok() {
                 cx.background_executor().timer(SETTLE).await;
                 while changes.try_recv().is_ok() {}
-                if this.update(cx, |this, cx| this.reload(cx)).is_err() {
+                if this.update(cx, changed).is_err() {
                     return;
                 }
                 // A working agent changes files nonstop, and each reload starts

@@ -1,5 +1,6 @@
-//! Recursive file-system change signals for a checkout, so Git status reads
-//! again when something on disk changed instead of on a fixed timer.
+//! Recursive file-system change signals for a checkout, so Git status and the
+//! Explorer read again when something on disk changed instead of on a fixed
+//! timer.
 //!
 //! Every relevant event collapses into one pending signal; build output,
 //! dependency folders and Git's object store never wake a reader.

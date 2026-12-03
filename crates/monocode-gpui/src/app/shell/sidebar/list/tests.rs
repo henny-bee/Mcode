@@ -312,6 +312,22 @@ fn sidebar_visibility_switches_stay_open_preserve_notes_and_survive_restart(
 }
 
 #[gpui::test]
+fn one_working_session_shows_the_activity_card(cx: &mut TestAppContext) {
+    let (window, a, _) = crate::app::shell::tests::window(cx);
+    let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sidebar-activity-card").is_none());
+    window
+        .update(visual, |shell, _, cx| {
+            shell.sessions[&a].update(cx, |session, _| session.busy = true);
+            shell.invalidate_chrome(cx);
+        })
+        .unwrap();
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sidebar-activity-card").is_some());
+}
+
+#[gpui::test]
 fn activity_visibility_switch_preserves_agents_and_survives_restart(cx: &mut TestAppContext) {
     let (window, a, b) = crate::app::shell::tests::window(cx);
     window

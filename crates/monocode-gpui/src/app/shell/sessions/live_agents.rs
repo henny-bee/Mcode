@@ -2,7 +2,6 @@
 //! sessions, across every project.
 use super::super::*;
 
-const LIVE_AGENT_MIN: usize = 2;
 const LIVE_AGENT_CAP: usize = 4;
 // Tailwind amber-400 and emerald-400.
 const AMBER: u32 = 0xfbbf24;
@@ -98,7 +97,8 @@ impl Shell {
         } else {
             Vec::new()
         };
-        let shown = agents.len() >= LIVE_AGENT_MIN;
+        // One session is enough: it may run in a project not on screen.
+        let shown = !agents.is_empty();
         self.live_marks
             .retain(|id, _| shown && agents.iter().any(|a| a.id == *id && !a.done));
         let ticking = shown && agents.iter().any(|a| !a.done && a.started_at.is_some());
@@ -151,7 +151,10 @@ impl Shell {
                 .id("live-agents")
                 .debug_selector(|| "sidebar-activity-card".into())
                 .role(Role::Group)
-                .aria_label(format!("{count} working agents"))
+                .aria_label(match count {
+                    1 => "1 working agent".to_owned(),
+                    n => format!("{n} working agents"),
+                })
                 .flex_shrink_0()
                 .px_2()
                 .when(self.workspace.boxy_layout(), |d| d.pb_2())

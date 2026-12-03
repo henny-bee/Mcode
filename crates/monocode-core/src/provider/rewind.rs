@@ -186,26 +186,34 @@ pub fn claude_transcript(
         .find(|path| path.is_file())
 }
 
-/// The session a running Claude CLI is on now. `/clear` and `/resume` typed
-/// inside it move it away from the id it was started with.
+/// The record a running Claude CLI keeps for its process.
 // shortcut: reads Claude Code's own undocumented `sessions/<pid>.json`; if a
-// release drops that file this returns None and the caller keeps the id it has.
-pub fn claude_live_session(account: &crate::session::profile::Profile, pid: u32) -> Option<String> {
+// release drops that file this returns None and callers keep what they have.
+fn claude_live_record(account: &crate::session::profile::Profile, pid: u32) -> Option<Value> {
     let record = account
         .home(Kind::Claude)
         .ok()?
         .join("sessions")
         .join(format!("{pid}.json"));
     let record: Value = serde_json::from_str(&std::fs::read_to_string(record).ok()?).ok()?;
-    record["sessionId"]
+    (record["pid"] == pid).then_some(record)
+}
+
+/// The session a running Claude CLI is on now. `/clear` and `/resume` typed
+/// inside it move it away from the id it was started with.
+pub fn claude_live_session(account: &crate::session::profile::Profile, pid: u32) -> Option<String> {
+    claude_live_record(account, pid)?["sessionId"]
         .as_str()
         // The id becomes a CLI argument: accept only what a session id looks like.
-        .filter(|id| {
-            record["pid"] == pid
-                && id.len() == 36
-                && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-        })
+        .filter(|id| id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
         .map(str::to_owned)
+}
+
+/// Whether a running Claude CLI says it is working on a turn (`busy`), as
+/// opposed to `idle` or `waiting` on a permission prompt or question. None
+/// when its record holds no status.
+pub fn claude_live_busy(account: &crate::session::profile::Profile, pid: u32) -> Option<bool> {
+    Some(claude_live_record(account, pid)?["status"].as_str()? == "busy")
 }
 
 /// The first message the user sent in a Claude session, to name it. Slash
@@ -710,6 +718,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(claude_live_session(&account, 7).as_deref(), Some(id));
+        // An older CLI writes no status.
+        assert_eq!(claude_live_busy(&account, 7), None);
+        for (status, busy) in [("busy", true), ("idle", false), ("waiting", false)] {
+            std::fs::write(
+                sessions.join("7.json"),
+                json!({"pid":7,"sessionId":id,"status":status}).to_string(),
+            )
+            .unwrap();
+            assert_eq!(claude_live_busy(&account, 7), Some(busy), "{status}");
+        }
         // Another process's record, or something that is not a session id.
         std::fs::write(
             sessions.join("8.json"),
@@ -717,6 +735,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(claude_live_session(&account, 8), None);
+        assert_eq!(claude_live_busy(&account, 8), None);
         std::fs::write(
             sessions.join("7.json"),
             json!({"pid":7,"sessionId":"--fork"}).to_string(),

@@ -50,7 +50,6 @@ impl ClaudePanel {
             ),
             cx,
         )];
-        let time = (snapshot.last - snapshot.started).max(0);
         out.push(
             div()
                 .px_3()
@@ -62,7 +61,6 @@ impl ClaudePanel {
                     stat("Est. chat cost", format!("${:.2}", snapshot.cost)),
                     stat("Total tokens", tokens(snapshot.tokens)),
                     stat("Subagent tokens", tokens(snapshot.agent_tokens)),
-                    stat("Time", duration(time)),
                 ])
                 .into_any_element(),
         );

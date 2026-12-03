@@ -529,23 +529,37 @@ impl Conversation {
             return true;
         }
         let Some(files) = confirmed else {
-            let files = provider::restores_files(
-                Kind::from_id(&self.summary.provider),
-                &edit.rows,
-                edit.start,
-            );
-            self.confirm_cut(
-                "Rewind and send this edit?",
-                "Your edit replaces the original message. Everything after it is removed.".into(),
-                "Rewind and send",
-                files,
-                false,
-                |this, restore, cx| {
-                    this.editing_last_turn.confirmed = Some(restore == Restore::Both);
-                    this.send(cx);
-                },
-                cx,
-            );
+            // The scan parses every tool row after the message; far back in a
+            // long chat that would freeze the window. Holding `active` keeps a
+            // second Enter from opening a second dialog meanwhile.
+            let kind = Kind::from_id(&self.summary.provider);
+            let scan = cx
+                .background_executor()
+                .spawn(async move { provider::restores_files(kind, &edit.rows, edit.start) });
+            self.editing_last_turn.active = true;
+            let status = std::mem::replace(&mut self.status, "Preparing…".into());
+            cx.spawn(async move |this, cx| {
+                let files = scan.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.editing_last_turn.active = false;
+                    this.status = status;
+                    this.confirm_cut(
+                        "Rewind and send this edit?",
+                        "Your edit replaces the original message. Everything after it is removed."
+                            .into(),
+                        "Rewind and send",
+                        files,
+                        false,
+                        |this, restore, cx| {
+                            this.editing_last_turn.confirmed = Some(restore == Restore::Both);
+                            this.send(cx);
+                        },
+                        cx,
+                    );
+                });
+            })
+            .detach();
+            cx.notify();
             return true;
         };
         self.run_cut(edit, true, files, cx);
@@ -791,9 +805,19 @@ impl Conversation {
         cx.notify();
     }
     /// The last cut's notice above the composer, with Undo rewind when the
-    /// rewind can be taken back.
+    /// rewind can be taken back. A cut still running shows its progress here,
+    /// as a Claude cut starts the CLI and can take seconds.
     pub(super) fn cut_notice_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let notice = self.editing_last_turn.notice.clone()?;
+        let working = self.editing_last_turn.active;
+        let notice = if working {
+            Notice {
+                text: self.status.clone().into(),
+                error: false,
+                undo: None,
+            }
+        } else {
+            self.editing_last_turn.notice.clone()?
+        };
         let color: gpui::Hsla = if notice.error {
             gpui::rgb(0xf87171).into()
         } else {
@@ -813,6 +837,12 @@ impl Conversation {
                 .gap(px(8.))
                 .text_size(px(12.))
                 .line_height(px(16.))
+                .when(working, |d| {
+                    d.child(crate::ui::session_mark::spinner(
+                        "cut-progress",
+                        crate::ui::motion::pulse::Rate::Half,
+                    ))
+                })
                 .child(
                     div()
                         .min_w_0()
@@ -827,11 +857,13 @@ impl Conversation {
                             .on_click(cx.listener(|this, _, _, cx| this.undo_rewind(cx))),
                     )
                 })
-                .child(
-                    tool_pill("dismiss-cut-notice", "Dismiss")
-                        .child(icon("close", 12.))
-                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_cut_notice(cx))),
-                )
+                .when(!working, |d| {
+                    d.child(
+                        tool_pill("dismiss-cut-notice", "Dismiss")
+                            .child(icon("close", 12.))
+                            .on_click(cx.listener(|this, _, _, cx| this.dismiss_cut_notice(cx))),
+                    )
+                })
                 .into_any_element(),
         )
     }

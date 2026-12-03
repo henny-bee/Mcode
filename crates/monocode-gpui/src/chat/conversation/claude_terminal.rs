@@ -384,7 +384,7 @@ impl Conversation {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let (account, bound) = (account.clone(), session.clone());
-                let (live, prompt, read) = cx
+                let (live, prompt, busy, read) = cx
                     .background_executor()
                     .spawn(async move {
                         // A `/clear` or `/resume` typed in the CLI moves it to
@@ -394,8 +394,13 @@ impl Conversation {
                         let prompt = (!named)
                             .then(|| provider::claude_first_prompt(&account, &live))
                             .flatten();
+                        // The CLI's own status tells a turn from a permission
+                        // prompt or question waiting for you, which the session
+                        // file can't. Older CLIs write none; the file stands in.
+                        let busy = provider::claude_live_busy(&account, pid);
                         // Read again only once the file grew or the CLI moved.
                         let path = match &turn {
+                            _ if busy.is_some() => None,
                             Some((id, path, ..)) if *id == live => Some(path.clone()),
                             _ => provider::claude_transcript(&account, &live),
                         };
@@ -409,10 +414,10 @@ impl Conversation {
                             };
                             (live.clone(), path, len, running)
                         });
-                        (live, prompt, read)
+                        (live, prompt, busy, read)
                     })
                     .await;
-                let running = read.as_ref().is_some_and(|read| read.3);
+                let running = busy.unwrap_or_else(|| read.as_ref().is_some_and(|read| read.3));
                 turn = read;
                 let followed = this.update(cx, |this, cx| {
                     this.claude_terminal_bound(&live, cx);
@@ -436,7 +441,7 @@ impl Conversation {
         })
     }
 
-    /// Starts or ends the CLI's turn as its session file shows it, so the
+    /// Starts or ends the CLI's turn as the CLI reports it, so the
     /// sidebar's Working card and marks follow a session run in the CLI.
     fn cli_turn_seen(&mut self, running: bool, cx: &mut Context<Self>) {
         let exited = self
