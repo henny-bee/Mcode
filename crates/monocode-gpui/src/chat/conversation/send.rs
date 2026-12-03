@@ -554,8 +554,19 @@ impl Conversation {
                             this.questions.retain(|(card, _)| card.read(cx).id() != id);
                         }
                         for request in update.questions.into_iter().filter(|_| !stopping) {
-                            let card =
-                                cx.new(|cx| crate::chat::questions::QuestionCard::new(request, cx));
+                            // Images pasted into an answer are kept with the
+                            // chat, as the composer's are.
+                            let image_dir = locked(&this.store)
+                                .ok()
+                                .and_then(|store| {
+                                    store.thread_attachments_dir(this.summary.id).ok().flatten()
+                                })
+                                .unwrap_or_else(|| {
+                                    std::env::temp_dir().join("monocode-attachments")
+                                });
+                            let card = cx.new(|cx| {
+                                crate::chat::questions::QuestionCard::new(request, image_dir, cx)
+                            });
                             let events = cx.subscribe(
                                 &card,
                                 |this, _, reply: &crate::chat::questions::Answered, cx| {

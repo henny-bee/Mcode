@@ -5,8 +5,11 @@ use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Entity, EntityId, EventEmitter, FocusHandle,
     Focusable, Hsla, MouseButton, Role, Subscription, Window, canvas, div, prelude::*, px,
 };
-use monocode_core::session::agent::Question;
-use std::time::{Duration, Instant};
+use monocode_core::session::{agent::Question, composer::image_mime};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Crossfade between the composer and the card.
 const FADE: Duration = Duration::from_millis(200);
@@ -31,6 +34,12 @@ pub(crate) struct QuestionCard {
     request: Question,
     selected: Vec<Vec<String>>,
     fields: Vec<Entity<input::Input>>,
+    /// Images attached to each question. Providers take answers as text, so
+    /// each goes in as its path and the agent opens it.
+    images: Vec<Vec<PathBuf>>,
+    /// Where pasted images are saved: the chat's attachments folder.
+    image_dir: PathBuf,
+    image_error: Option<String>,
     focus: FocusHandle,
     focused: bool,
     step: usize,
@@ -49,7 +58,7 @@ impl Focusable for QuestionCard {
     }
 }
 impl QuestionCard {
-    pub(crate) fn new(request: Question, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(request: Question, image_dir: PathBuf, cx: &mut Context<Self>) -> Self {
         let fields: Vec<_> = request
             .items
             .iter()
@@ -85,6 +94,7 @@ impl QuestionCard {
             })
         }));
         let selected = vec![Vec::new(); request.items.len()];
+        let images = vec![Vec::new(); request.items.len()];
         let clock = request.auto_resolve_at.map(|_| {
             cx.spawn(async move |this, cx| {
                 loop {
@@ -105,6 +115,9 @@ impl QuestionCard {
             request,
             selected,
             fields,
+            images,
+            image_dir,
+            image_error: None,
             focus: cx.focus_handle(),
             focused: false,
             step: 0,
@@ -168,14 +181,107 @@ impl QuestionCard {
                     }
                     answers.push(text.to_owned());
                 }
+                // `/tmp/shot.png` -> `[Image: /tmp/shot.png]`
+                answers.extend(
+                    self.images[ix]
+                        .iter()
+                        .map(|path| format!("[Image: {}]", path.display())),
+                );
                 answers
             })
             .collect()
     }
     fn answered(&self, ix: usize, cx: &App) -> bool {
         !self.selected[ix].is_empty()
+            || !self.images[ix].is_empty()
             || (self.request.items[ix].allow_custom
                 && !self.fields[ix].read(cx).content.trim().is_empty())
+    }
+    /// Ctrl+V of an image or copied image files attaches them to the question
+    /// shown. False when the clipboard holds neither, so text pastes as usual.
+    fn paste_images(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.request.items[self.step].allow_custom {
+            return false;
+        }
+        let Some(clipboard) = cx.read_from_clipboard() else {
+            return false;
+        };
+        let mut paths = Vec::new();
+        let mut images = Vec::new();
+        for entry in clipboard.entries() {
+            match entry {
+                gpui::ClipboardEntry::ExternalPaths(copied) => {
+                    paths.extend(copied.paths().iter().cloned())
+                }
+                gpui::ClipboardEntry::Image(image) => images.push(image.clone()),
+                _ => {}
+            }
+        }
+        if paths.is_empty() && images.is_empty() {
+            return false;
+        }
+        let dir = self.image_dir.clone();
+        let work = cx.background_executor().spawn(async move {
+            if !images.is_empty() {
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            }
+            for image in images {
+                let path = dir.join(format!(
+                    "pasted-{}.{}",
+                    monocode_core::mono::new_id(),
+                    image.format().extension()
+                ));
+                std::fs::write(&path, image.bytes()).map_err(|e| e.to_string())?;
+                paths.push(path);
+            }
+            Ok(paths)
+        });
+        let ix = self.step;
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| this.attach(ix, result, cx));
+        })
+        .detach();
+        true
+    }
+    fn choose_images(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach images".into()),
+        });
+        let ix = self.step;
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let _ = this.update(cx, |this, cx| this.attach(ix, Ok(paths), cx));
+            }
+        })
+        .detach();
+    }
+    fn attach(&mut self, ix: usize, paths: Result<Vec<PathBuf>, String>, cx: &mut Context<Self>) {
+        self.keep_open(cx);
+        self.image_error = match paths {
+            Ok(paths) => {
+                let (images, other): (Vec<_>, Vec<_>) =
+                    paths.into_iter().partition(|p| image_mime(p).is_some());
+                for path in images {
+                    if !self.images[ix].contains(&path) {
+                        self.images[ix].push(path);
+                    }
+                }
+                (!other.is_empty())
+                    .then(|| "Only PNG, JPEG, GIF and WebP images can be attached.".to_owned())
+            }
+            Err(error) => Some(format!("Couldn't attach the image: {error}")),
+        };
+        cx.notify();
+    }
+    fn remove_image(&mut self, ix: usize, at: usize, cx: &mut Context<Self>) {
+        if at < self.images[ix].len() {
+            self.images[ix].remove(at);
+            cx.notify();
+        }
     }
     fn go(&mut self, step: usize, cx: &mut Context<Self>) {
         if step == self.step || step >= self.request.items.len() {
@@ -204,6 +310,8 @@ impl QuestionCard {
         self.keep_open(cx);
         let ix = self.step;
         self.selected[ix].clear();
+        self.images[ix].clear();
+        self.image_error = None;
         self.fields[ix].update(cx, |field, cx| field.set_text(String::new(), cx));
         self.advance(cx);
     }
@@ -245,11 +353,16 @@ impl QuestionCard {
             return;
         }
         let modifiers = &event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        // The field's own Paste is caught in `render`; this is the card focused.
+        if (modifiers.platform || modifiers.control) && key == "v" && self.paste_images(cx) {
+            cx.stop_propagation();
+            return;
+        }
         if modifiers.platform || modifiers.control || modifiers.alt {
             return;
         }
         let count = self.request.items[ix].options.len();
-        let key = event.keystroke.key.as_str();
         match key {
             "down" | "up" if count > 0 => {
                 let next = match (self.highlighted, key) {
@@ -491,6 +604,11 @@ impl QuestionCard {
                     false,
                 ))
                 .child(div().flex_1().min_w_0().child(field.clone()))
+                .child(
+                    icon_button("question-attach-image", "Attach images", "image-add")
+                        .debug_selector(|| "question-attach-image".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_images(cx))),
+                )
             })
             .when(!item.allow_custom, |d| {
                 d.child(
@@ -528,6 +646,61 @@ impl QuestionCard {
                     .on_click(cx.listener(|this, _, _, cx| this.advance(cx))),
                 )
             })
+    }
+    /// The question's attached images, each with a way to take it off, and
+    /// why the last attach failed.
+    fn image_chips(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ix = self.step;
+        if self.images[ix].is_empty() && self.image_error.is_none() {
+            return None;
+        }
+        let chips = self.images[ix].iter().enumerate().map(|(at, path)| {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            div()
+                .id(("question-image", at))
+                .h(px(22.))
+                .pl(px(8.))
+                .pr(px(2.))
+                .rounded(px(6.))
+                .bg(content(0.07))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .text_color(content(0.75))
+                .child(div().max_w(px(200.)).truncate().child(name))
+                .child(
+                    div()
+                        .id(("question-image-remove", at))
+                        .role(Role::Button)
+                        .aria_label("Remove image")
+                        .cursor_pointer()
+                        .p(px(3.))
+                        .rounded(px(4.))
+                        .hover(|s| s.bg(content(0.1)))
+                        .child(icon("close", 10.).text_color(content(0.6)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_image(ix, at, cx))),
+                )
+        });
+        Some(
+            div()
+                .mx(px(10.))
+                .mt(px(4.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(11.))
+                .children(chips)
+                .children(
+                    self.image_error
+                        .clone()
+                        .map(|error| div().text_color(gpui::rgb(0xf87171)).child(error)),
+                )
+                .into_any_element(),
+        )
     }
 }
 
@@ -636,6 +809,12 @@ impl Render for QuestionCard {
             .key_context("QuestionCard")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            // Before the field pastes text: an image becomes an attachment.
+            .capture_action(cx.listener(|this, _: &input::Paste, _, cx| {
+                if this.paste_images(cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .role(Role::Group)
             .aria_label(self.notification_label().to_owned())
             .relative()
@@ -687,6 +866,7 @@ impl Render for QuestionCard {
                     .child(page),
             )
             .child(self.header_controls(cx))
+            .children(self.image_chips(cx))
             .child(self.footer(window, cx))
     }
 }
@@ -837,7 +1017,7 @@ mod tests {
         };
         let window = cx.update(|cx| {
             cx.open_window(Default::default(), |_, cx| {
-                cx.new(|cx| QuestionCard::new(request, cx))
+                cx.new(|cx| QuestionCard::new(request, std::env::temp_dir(), cx))
             })
             .unwrap()
         });
@@ -932,6 +1112,34 @@ mod tests {
             vec![Some(vec![
                 vec!["Typed".to_owned()],
                 vec!["Extra".to_owned()]
+            ])]
+        );
+    }
+    #[gpui::test]
+    fn an_image_alone_answers_and_goes_in_as_its_path(cx: &mut TestAppContext) {
+        let (window, replies, _events) = card(cx);
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        let shot = PathBuf::from("/tmp/shot.png");
+        window
+            .update(visual, |card, _, cx| {
+                card.attach(0, Ok(vec![shot.clone(), "/tmp/notes.txt".into()]), cx);
+                assert!(card.image_error.is_some(), "a non-image is refused");
+            })
+            .unwrap();
+        click(visual, "question-continue");
+        window
+            .update(visual, |card, _, cx| {
+                card.attach(1, Ok(vec![shot.clone()]), cx);
+                card.fields[1].update(cx, |field, cx| field.set_text("Extra".into(), cx));
+            })
+            .unwrap();
+        click(visual, "question-continue");
+        let image = format!("[Image: {}]", shot.display());
+        assert_eq!(
+            *replies.borrow(),
+            vec![Some(vec![
+                vec![image.clone()],
+                vec!["Extra".to_owned(), image]
             ])]
         );
     }
