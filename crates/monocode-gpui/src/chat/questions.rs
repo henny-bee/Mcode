@@ -469,11 +469,11 @@ impl QuestionCard {
         let item = &self.request.items[ix];
         let field = &self.fields[ix];
         let typing = field.focus_handle(cx).is_focused(window);
-        let ready = self.answered(ix, cx);
-        let last = ix + 1 == self.request.items.len();
         // Single choices advance on click; a typed or multiple answer needs a
-        // button. A revisited page offers the way forward too.
-        let proceed = ready && (item.multiple || typing || ix < self.reached || !item.allow_custom);
+        // button. It must not depend on the field's focus: pressing the mouse
+        // on it blurs the field, and the click would land on nothing.
+        let proceed = self.answered(ix, cx);
+        let last = ix + 1 == self.request.items.len();
         div()
             .m(px(6.))
             .mt(px(4.))
@@ -912,5 +912,27 @@ mod tests {
         click(visual, "question-skip");
         click(visual, "question-skip");
         assert_eq!(*replies.borrow(), vec![None]);
+    }
+    #[gpui::test]
+    fn a_typed_answer_submits_after_the_field_loses_focus(cx: &mut TestAppContext) {
+        let (window, replies, _events) = card(cx);
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        // Pressing the mouse on Next or Submit blurs the field first; the
+        // fields here are never focused, as at that moment.
+        for (ix, text) in ["Typed", "Extra"].into_iter().enumerate() {
+            window
+                .update(visual, |card, _, cx| {
+                    card.fields[ix].update(cx, |field, cx| field.set_text(text.into(), cx))
+                })
+                .unwrap();
+            click(visual, "question-continue");
+        }
+        assert_eq!(
+            *replies.borrow(),
+            vec![Some(vec![
+                vec!["Typed".to_owned()],
+                vec!["Extra".to_owned()]
+            ])]
+        );
     }
 }
