@@ -140,13 +140,22 @@ impl Changes {
             FileAction::Unstage => "unstage",
             FileAction::Discard => "discard",
         };
+        let index = self.index(cx);
+        let (_, unstaged) = Self::staged_unstaged(index.as_ref());
+        // Only the files the dialog counts: a file created since is kept.
+        let confirmed: Vec<String> = index.as_ref().map_or_else(Vec::new, |index| {
+            unstaged
+                .iter()
+                .map(|&ix| index.files[ix].relative.clone())
+                .collect()
+        });
         let start = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.run_git(
                 key.into(),
                 move |path| match action {
                     FileAction::Stage => scm::stage_all(&path),
                     FileAction::Unstage => scm::unstage_all(&path),
-                    FileAction::Discard => scm::discard_all(&path),
+                    FileAction::Discard => scm::discard_all(&path, &confirmed),
                 },
                 |_, _, _| {},
                 window,
@@ -160,8 +169,6 @@ impl Changes {
             start(self, window, cx);
             return;
         }
-        let index = self.index(cx);
-        let (_, unstaged) = Self::staged_unstaged(index.as_ref());
         let Some(index) = index.filter(|_| !unstaged.is_empty()) else {
             return;
         };

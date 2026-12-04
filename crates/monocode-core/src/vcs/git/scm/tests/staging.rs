@@ -153,7 +153,15 @@ fn discard_all_restores_unstaged_and_keeps_staged() {
     stage_file(dir, "b.txt").unwrap();
     std::fs::write(dir.join("b.txt"), "three\n").unwrap();
     std::fs::write(dir.join("new.txt"), "hello\n").unwrap();
-    discard_all(dir).unwrap();
+    let confirmed: Vec<String> = index(dir)
+        .files
+        .into_iter()
+        .filter(|file| file.unstaged)
+        .map(|file| file.relative)
+        .collect();
+    // Created after the dialog counted the files, so it is kept.
+    std::fs::write(dir.join("later.txt"), "keep\n").unwrap();
+    discard_all(dir, &confirmed).unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.join("a.txt")).unwrap(),
         "alpha\n"
@@ -162,7 +170,13 @@ fn discard_all_restores_unstaged_and_keeps_staged() {
     assert!(!dir.join("new.txt").exists());
     let b = file(dir, "b.txt");
     assert!(b.staged && !b.unstaged);
-    assert!(index(dir).files.iter().all(|file| !file.unstaged));
+    let unstaged: Vec<_> = index(dir)
+        .files
+        .into_iter()
+        .filter(|file| file.unstaged)
+        .map(|file| file.relative)
+        .collect();
+    assert_eq!(unstaged, ["later.txt"]);
 }
 
 #[test]

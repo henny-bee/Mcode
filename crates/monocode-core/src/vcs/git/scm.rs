@@ -265,20 +265,12 @@ pub fn unstage_all(cwd: &Path) -> Result<(), String> {
     git_checked(&expand_home(cwd), &["restore", "--staged", "--", "."])
 }
 
-/// Discard every unstaged change (restore tracked files; delete untracked).
-pub fn discard_all(cwd: &Path) -> Result<(), String> {
-    if remote_workspace::is_remote(cwd) {
-        return remote_workspace::command("git_discard_all", json!({"cwd":cwd}));
-    }
-    let root = expand_home(cwd);
-    let files: Vec<String> = diff_index_with(&root, true)
-        .files
-        .into_iter()
-        .filter(|file| file.unstaged)
-        .map(|file| file.relative)
-        .collect();
-    for relative in files {
-        discard_file_for(&root, &relative)?;
+/// Discard the unstaged changes in `relatives` (restore tracked files; delete
+/// untracked). Only the files the user confirmed: listing them again here
+/// would also delete files created since.
+pub fn discard_all(cwd: &Path, relatives: &[String]) -> Result<(), String> {
+    for relative in relatives {
+        discard_file(cwd, relative)?;
     }
     Ok(())
 }
