@@ -13,6 +13,11 @@ impl Monos {
         self.chats.get(id).cloned()
     }
 
+    /// Whether a Mono chat or a habit or heartbeat run is working.
+    pub(crate) fn busy(&self, cx: &App) -> bool {
+        self.active_run.is_some() || self.chats.values().any(|chat| chat.read(cx).busy)
+    }
+
     /// A Mono's chat for a paired phone, opening it in the background when
     /// it is not open yet.
     pub(crate) fn mobile_chat(

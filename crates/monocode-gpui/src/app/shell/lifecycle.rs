@@ -782,6 +782,32 @@ impl Shell {
         .detach();
     }
 
+    /// Closing the window that alone holds a running agent stops it, so this
+    /// asks first, as Reload does.
+    pub(super) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quit_prompted {
+            return;
+        }
+        self.quit_prompted = true;
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            "Close this window?",
+            Some("Agents running in this window will stop."),
+            &["Close Window", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update_in(cx, |this, window, _| {
+                this.quit_prompted = false;
+                if matches!(answer, Ok(0)) {
+                    window.remove_window();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.unsaved_files(cx) {
             crate::quit(cx);
