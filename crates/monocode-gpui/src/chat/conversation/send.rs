@@ -108,6 +108,19 @@ impl Conversation {
         if self.input.read(cx).is_composing() {
             return;
         }
+        // `launch_prompt` refuses these too, but only after the composer is
+        // emptied, so they are checked here to keep the message for later.
+        if !self.sends_as_follow_up() {
+            if self.account_switching {
+                self.status = "Wait for the account switch to finish before sending.".into();
+                cx.notify();
+                return;
+            }
+            if self.account_signed_out(cx) {
+                self.account_unavailable(cx);
+                return;
+            }
+        }
         // A sent message ends what Undo rewind can bring back.
         self.editing_last_turn.message_sent();
         self.recall = None;
@@ -237,11 +250,7 @@ impl Conversation {
         if self.account_switching {
             return;
         }
-        let kind = Kind::from_id(&self.summary.provider);
-        if self.settings.account.id != monocode_core::session::profile::DEFAULT
-            && crate::accounts::get(cx)
-                .is_some_and(|center| !center.read(cx).book.exists(kind, &self.settings.account.id))
-        {
+        if self.account_signed_out(cx) {
             self.account_unavailable(cx);
             return;
         }
