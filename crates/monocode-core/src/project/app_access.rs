@@ -56,15 +56,20 @@ pub fn optional_text(input: &Value, key: &str, max: usize) -> Result<Option<Stri
 }
 pub fn prompt(input: &Value) -> Result<String, String> {
     let prompt = text(input, "prompt", 240_000)?;
+    reject_access_commands(&prompt)?;
+    Ok(prompt)
+}
+/// Refuses a prompt that another session would read as an Operator grant.
+pub fn reject_access_commands(prompt: &str) -> Result<(), String> {
     // A saved user message that starts with /mono or /monocode also turns
     // Operator access on when its session loads.
     if ["operator", "mono", "monocode"]
         .into_iter()
-        .any(|command| crate::session::composer::consume_command(&prompt, command).is_some())
+        .any(|command| crate::session::composer::consume_command(prompt, command).is_some())
     {
         return Err("App calls cannot enable Operator access in another session".into());
     }
-    Ok(prompt)
+    Ok(())
 }
 pub fn fingerprint(action: &str, input: &Value) -> String {
     crate::mono::files::content_hash(&format!("{action}:{input}"))

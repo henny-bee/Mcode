@@ -459,7 +459,9 @@ impl Monos {
                         );
                         return;
                     }
-                    match text(&input, "prompt", 65536) {
+                    match text(&input, "prompt", 65536)
+                        .and_then(|prompt| app::reject_access_commands(&prompt).map(|()| prompt))
+                    {
                         Ok(prompt) => {
                             let sent = view.update(cx, |v, cx| {
                                 v.mono_external_send(prompt, action == "sessions.draft", cx)
