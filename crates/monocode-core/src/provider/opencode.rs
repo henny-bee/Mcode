@@ -120,7 +120,10 @@ pub(super) fn forget_session(provider_id: &str, account_id: &str, cwd: &Path) {
         }
         retired
     };
-    drop(retired);
+    // Callers include the UI thread, and killing a server waits on taskkill.
+    if !retired.is_empty() {
+        thread::spawn(move || drop(retired));
+    }
 }
 fn park(server: Server, request: &Request, session: String) {
     if IDLE_LIMIT.load(Ordering::Relaxed) == 0 {

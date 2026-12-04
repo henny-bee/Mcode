@@ -87,10 +87,8 @@ pub fn kill_tree(pid: u32) {
 }
 
 /// How long a provider whose stdin was closed may take to exit by itself.
-#[cfg(unix)]
 const EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
 /// How long the group leader may take to shut down after SIGTERM.
-#[cfg(unix)]
 const TERM_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Stop a provider child without cutting off a credential write, on a
@@ -110,8 +108,42 @@ pub fn retire(mut child: std::process::Child) {
         drop(child);
         std::thread::spawn(move || retire_pid(pid, || {}));
     }
-    #[cfg(not(unix))]
-    std::thread::spawn(move || terminate(&mut child));
+    #[cfg(windows)]
+    std::thread::spawn(move || retire_child(child, || {}));
+}
+
+/// Windows form of [`retire_pid`]. A windowless child has no SIGTERM, so it
+/// gets the whole time Unix allows before SIGKILL to exit on stdin EOF (Claude
+/// saves its rotated token to `.credentials.json` here), then its tree is
+/// killed. `after` runs once the process is gone.
+#[cfg(windows)]
+pub(crate) fn retire_child(mut child: std::process::Child, after: impl FnOnce()) {
+    let deadline = std::time::Instant::now() + EXIT_GRACE + TERM_GRACE;
+    while matches!(child.try_wait(), Ok(None)) {
+        if std::time::Instant::now() >= deadline {
+            terminate(&mut child);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // ponytail: helpers a leader leaves behind after a clean exit keep
+    // running; a job object per child would let them be cleared too.
+    after();
+}
+
+/// Waits until each of `pids` is retired and unregistered, giving up a little
+/// after the point where its retirement kills it.
+#[cfg(windows)]
+pub(crate) fn wait_retired(pids: &[u32]) {
+    let deadline =
+        std::time::Instant::now() + EXIT_GRACE + TERM_GRACE + std::time::Duration::from_secs(2);
+    let registered = || {
+        let active = active().lock().unwrap_or_else(|e| e.into_inner());
+        pids.iter().any(|pid| active.contains_key(pid))
+    };
+    while registered() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// Blocking form of [`retire`] for a child whose `Child` value cannot be
@@ -368,5 +400,42 @@ mod windows_tests {
         assert_eq!(output.status.code(), Some(7));
         assert!(String::from_utf8_lossy(&output.stdout).contains("stdout"));
         assert!(String::from_utf8_lossy(&output.stderr).contains("stderr"));
+    }
+
+    fn spawn(script: &str) -> std::process::Child {
+        let mut command = Command::new("cmd.exe");
+        command
+            .args(["/D", "/C", script])
+            .stdin(std::process::Stdio::piped());
+        isolate(&mut command);
+        command.spawn().unwrap()
+    }
+
+    #[test]
+    fn retire_lets_a_child_finish_on_stdin_eof_before_any_kill() {
+        let file = std::env::temp_dir().join(format!("monocode-retire-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        // Reads stdin to EOF, then takes about a second to write.
+        let mut child = spawn(&format!(
+            "more >nul & ping -n 2 127.0.0.1 >nul & echo saved>{}",
+            file.display()
+        ));
+        drop(child.stdin.take());
+        let started = std::time::Instant::now();
+        retire_child(child, || {});
+        assert!(started.elapsed() < EXIT_GRACE + TERM_GRACE);
+        assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "saved");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn retire_kills_a_child_that_ignores_stdin_eof() {
+        let mut child = spawn("ping -n 30 127.0.0.1 >nul");
+        drop(child.stdin.take());
+        let started = std::time::Instant::now();
+        retire_child(child, || {});
+        let elapsed = started.elapsed();
+        assert!(elapsed >= EXIT_GRACE + TERM_GRACE);
+        assert!(elapsed < EXIT_GRACE + TERM_GRACE + std::time::Duration::from_secs(10));
     }
 }
