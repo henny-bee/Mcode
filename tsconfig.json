@@ -19,5 +19,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["scripts/native-editor/lib", "scripts/native-settings/arcade"]
+  "include": ["scripts/native-editor", "scripts/native-settings/arcade"]
 }
