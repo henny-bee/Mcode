@@ -5,6 +5,12 @@ use std::path::{Path, PathBuf};
 mod codex;
 use codex::*;
 pub(super) fn transfer(from: &Profile, to: &Profile, kind: Kind, id: &str) -> Result<(), String> {
+    // A pending rewind still names the session it will fork from, and only
+    // that session id becomes part of a path.
+    let id = match kind {
+        Kind::Claude => crate::provider::claude_resume(id).0,
+        _ => id,
+    };
     validate_thread_id(id)?;
     let from = from.home(kind)?;
     let to = to.home(kind)?;
@@ -12,8 +18,7 @@ pub(super) fn transfer(from: &Profile, to: &Profile, kind: Kind, id: &str) -> Re
         return Ok(());
     }
     match kind {
-        // A pending rewind still names the session it will fork from.
-        Kind::Claude => transfer_claude(&from, &to, crate::provider::claude_resume(id).0),
+        Kind::Claude => transfer_claude(&from, &to, id),
         Kind::Codex => transfer_codex(&from, &to, id),
         _ => Err("Provider accounts are not supported for this provider".into()),
     }
@@ -249,6 +254,23 @@ mod tests {
             .join("v1")
             .is_file());
         assert!(!dest.join("other.jsonl").exists());
+    }
+
+    #[test]
+    fn carries_the_session_behind_a_rewound_claude_binding() {
+        let fixture = Fixture::new();
+        let (from, to) = (
+            Profile::new("work", &fixture.0),
+            Profile::new("home", &fixture.0),
+        );
+        let project = from.home(Kind::Claude).unwrap().join("projects").join("p");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("abc.jsonl"), "x").unwrap();
+
+        transfer(&from, &to, Kind::Claude, "abc?at=entry-1").unwrap();
+
+        let dest = to.home(Kind::Claude).unwrap().join("projects").join("p");
+        assert!(dest.join("abc.jsonl").is_file());
     }
 
     #[test]
