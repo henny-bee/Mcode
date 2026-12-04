@@ -495,7 +495,8 @@ impl Shell {
                             this.persist_automation_folder(&due.automation.cwd, cx);
                         }
                         // Background runs append a tab without changing the focused project.
-                        if !this.workspace.tabs.contains(&id) {
+                        // A session shown in a split already has a tab.
+                        if this.workspace.tab_of(id).is_none() {
                             this.workspace.tabs.push(id);
                             this.workspace.title_order.push(TitleTab::Session(id));
                         }
