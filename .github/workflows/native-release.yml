@@ -86,33 +86,6 @@ jobs:
           choco install nsis --yes --no-progress
           "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           'RUSTFLAGS=-C target-feature=+crt-static' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Import existing Apple distribution credentials
-        if: runner.os == 'macOS'
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import base64, os, pathlib
-          root = pathlib.Path(os.environ['RUNNER_TEMP'])
-          certificate = root / 'native-signing.p12'
-          certificate.write_bytes(base64.b64decode(os.environ['APPLE_CERTIFICATE']))
-          certificate.chmod(0o600)
-          key = root / 'native-notary.p8'
-          key.write_text(os.environ['APPLE_API_KEY_P8'])
-          key.chmod(0o600)
-          PY
-          KEYCHAIN="$RUNNER_TEMP/native-signing.keychain-db"
-          PASSWORD="$(openssl rand -base64 32)"
-          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/native-signing.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASSWORD" "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
-          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/native-notary.p8" >> "$GITHUB_ENV"
       # No package here needs its install script, so none of them run.
       - run: npm ci --ignore-scripts
       - run: node --test scripts/native-release.test.mjs scripts/package-native.test.mjs
@@ -152,6 +125,35 @@ jobs:
           # https://github.com/actions/runner-images/issues/14924
           echo 'block return out quick proto udp from any to any port 443' | sudo pfctl -f -
           sudo pfctl -E
+      # Signing starts in the next step. Importing here keeps the keychain
+      # and notary key away from the dependency installs and the build.
+      - name: Import existing Apple distribution credentials
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          certificate = root / 'native-signing.p12'
+          certificate.write_bytes(base64.b64decode(os.environ['APPLE_CERTIFICATE']))
+          certificate.chmod(0o600)
+          key = root / 'native-notary.p8'
+          key.write_text(os.environ['APPLE_API_KEY_P8'])
+          key.chmod(0o600)
+          PY
+          KEYCHAIN="$RUNNER_TEMP/native-signing.keychain-db"
+          PASSWORD="$(openssl rand -base64 32)"
+          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/native-signing.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/native-notary.p8" >> "$GITHUB_ENV"
       - name: Package native app
         shell: bash
         env:
