@@ -160,7 +160,10 @@ fn operator_rejects_unknown_fields_and_mono_only_capabilities() {
             "{action}: {input}"
         );
     }
-    assert!(prompt(&json!({"prompt":"/operator do something"})).is_err());
+    for command in ["/operator", "/mono", " /MONOCODE"] {
+        assert!(prompt(&json!({ "prompt": format!("{command} do something") })).is_err());
+    }
+    assert!(prompt(&json!({"prompt":"/monorepo layout"})).is_ok());
     assert!(validate_operator("sessions.archive", &json!({"sessionId":"desktop-uuid"})).is_ok());
     assert!(validate_operator(
         "sessions.start",

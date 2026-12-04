@@ -56,8 +56,13 @@ pub fn optional_text(input: &Value, key: &str, max: usize) -> Result<Option<Stri
 }
 pub fn prompt(input: &Value) -> Result<String, String> {
     let prompt = text(input, "prompt", 240_000)?;
-    if crate::session::composer::consume_command(&prompt, "operator").is_some() {
-        return Err("App calls cannot enable /operator in another session".into());
+    // A saved user message that starts with /mono or /monocode also turns
+    // Operator access on when its session loads.
+    if ["operator", "mono", "monocode"]
+        .into_iter()
+        .any(|command| crate::session::composer::consume_command(&prompt, command).is_some())
+    {
+        return Err("App calls cannot enable Operator access in another session".into());
     }
     Ok(prompt)
 }
