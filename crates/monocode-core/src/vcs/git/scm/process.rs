@@ -1,7 +1,8 @@
 use super::*;
 
 pub(super) fn resolve_repo_path(root: &Path, relative: &str) -> Result<String, String> {
-    let relative = normalize_diff_path(relative);
+    // The UI passes a file's own name, so ` => ` in it is part of the name.
+    let relative = literal_diff_path(relative);
     if relative.is_empty()
         || relative.starts_with('/')
         || relative

@@ -183,6 +183,24 @@ fn discard_keeps_staged_hunks() {
 }
 
 #[test]
+fn discard_treats_the_name_as_a_literal_path() {
+    let dir = tmp();
+    let dir = dir.path();
+    assert!(init_git_commit(
+        dir,
+        &[("[ab].txt", "one\n"), ("b.txt", "one\n")]
+    ));
+    std::fs::write(dir.join("[ab].txt"), "two\n").unwrap();
+    std::fs::write(dir.join("b.txt"), "two\n").unwrap();
+    discard_file(dir, "[ab].txt").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("[ab].txt")).unwrap(),
+        "one\n"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "two\n");
+}
+
+#[test]
 fn stage_rejects_path_escape() {
     let dir = tmp();
     for path in ["../secret.txt", "/etc/passwd", "", "a//b"] {
