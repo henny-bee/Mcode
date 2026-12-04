@@ -183,11 +183,21 @@ impl Store {
             controls.remove(effort_key);
         }
         controls.insert("fast".into(), settings.fast.to_string());
-        if let Some(tier) = &settings.service_tier {
-            controls.insert("serviceTier".into(), tier.clone());
-        }
+        // A cleared choice must drop the saved key, or the merge above brings
+        // the old value back on the next load.
+        match &settings.service_tier {
+            Some(tier) => controls.insert("serviceTier".into(), tier.clone()),
+            None => controls.remove("serviceTier"),
+        };
         if let Some(thinking) = settings.thinking {
             controls.insert("thinking".into(), thinking.to_string());
+        } else if controls
+            .get("thinking")
+            .is_some_and(|value| value.parse::<bool>().is_ok())
+        {
+            // Pi keeps its thinking level under the same key, so only the
+            // on/off toggle is cleared here.
+            controls.remove("thinking");
         }
         let mut fields = vec![
             ("model_settings", json!(encode(&controls)?)),

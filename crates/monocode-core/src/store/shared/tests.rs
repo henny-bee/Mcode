@@ -243,6 +243,26 @@ fn desktop_model_and_effort_decode_and_round_trip_without_rewriting_the_title() 
 }
 
 #[test]
+fn cleared_service_tier_and_thinking_stay_cleared_after_reload() {
+    let store = Store::open_monocode(Path::new(":memory:")).unwrap();
+    let (id, _) = saved(&store, json!([]));
+    let mut settings = store.agent_settings(id).unwrap().unwrap();
+    settings.service_tier = Some("priority".into());
+    settings.thinking = Some(true);
+    store.save_agent_settings(id, &settings).unwrap();
+    let mut settings = store.agent_settings(id).unwrap().unwrap();
+    assert_eq!(settings.service_tier.as_deref(), Some("priority"));
+    // Picking another model clears its controls the same way.
+    settings.service_tier = None;
+    settings.thinking = None;
+    settings.model_settings.clear();
+    store.save_agent_settings(id, &settings).unwrap();
+    let settings = store.agent_settings(id).unwrap().unwrap();
+    assert_eq!(settings.service_tier, None);
+    assert_eq!(settings.thinking, None);
+}
+
+#[test]
 fn writes_are_visible_in_desktop_tables_and_preserve_rich_history() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("monocode.db");
