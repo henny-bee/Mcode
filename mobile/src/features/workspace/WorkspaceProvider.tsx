@@ -379,7 +379,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             incremental: true,
             ...(from ? { from } : {}),
           });
-          if (disposed) break;
+          // The reader left while it opened, so cleanup could not close it.
+          if (disposed) {
+            void closeWatch(watchId);
+            break;
+          }
           if (__DEV__) console.log(`[mobile] ${id}: watch open after ${Date.now() - opened}ms`);
           // The first frame brings every turn; keep the ones that did not change.
           known = turnsRef.current[id] ?? [];

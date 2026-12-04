@@ -253,6 +253,16 @@ describe("starting mobile sessions", () => {
     expect(JSON.parse(link.storage.get("monocode.mobile.desktop.turns")!)).toEqual(["existing"]);
   });
 
+  it("closes a watch that finishes opening after the reader left", async () => {
+    const opening = deferred<number>();
+    link.openWatch.mockReturnValue(opening.promise);
+    await act(async () => { render("existing"); });
+    expect(link.openWatch).toHaveBeenCalled();
+    await act(async () => { render(null); });
+    await act(async () => { opening.resolve(7); });
+    expect(link.closeWatch).toHaveBeenCalledWith(7);
+  });
+
   const question = (requestId: number) => ({
     requestId,
     questions: [{ id: "q", prompt: "Which?", multiSelect: false, allowCustom: false, options: [{ id: "a", label: "A" }] }],
