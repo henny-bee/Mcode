@@ -1,8 +1,8 @@
 use super::*;
 
 impl Shell {
-    /// Only Unix opens another window onto the running app.
-    #[cfg(any(unix, test))]
+    /// Builds a shell from the saved workspace, for another window onto the
+    /// running app.
     pub(crate) fn new(
         store: Database,
         summaries: Vec<Session>,
