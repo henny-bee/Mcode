@@ -1,4 +1,4 @@
-// Bundle the same Prettier version, parsers and defaults as shared/lib/format.ts.
+// Prettier with its default options, bundled for formatting files in the editor.
 import { formatWithCursor } from "prettier/standalone";
 import * as estree from "prettier/plugins/estree";
 import * as babel from "prettier/plugins/babel";
@@ -6,6 +6,12 @@ import * as typescript from "prettier/plugins/typescript";
 import * as postcss from "prettier/plugins/postcss";
 import * as html from "prettier/plugins/html";
 import * as markdown from "prettier/plugins/markdown";
+
+// The native interpreter calls this by name.
+declare global {
+  var monocodeFormat: unknown;
+}
+
 globalThis.monocodeFormat = async (path: string, source: string, cursorOffset: number) => {
   if (source.length > 512 * 1024) return "null";
   const ext = path.toLowerCase().split(".").pop();

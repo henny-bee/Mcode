@@ -1,5 +1,5 @@
-// Package a prebuilt native executable. Never invokes the Tauri app build or
-// writes production release/update paths.
+// Package a prebuilt native executable. Never builds the app or writes
+// production release/update paths.
 import { spawnSync } from "node:child_process";
 import {
   cp,

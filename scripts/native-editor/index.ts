@@ -1,16 +1,21 @@
-// The React editor's parsers, completions, folding and search run without a DOM
+// The editor's parsers, completions, folding and search run without a DOM
 // in a bounded QuickJS worker. All offsets at this boundary are UTF-16.
-import { EditorState, Text } from "@codemirror/state";
+import { EditorState, Text, type TransactionSpec } from "@codemirror/state";
 import { ensureSyntaxTree, foldable } from "@codemirror/language";
 import { CompletionContext, completeFromList } from "@codemirror/autocomplete";
-import { SearchQuery } from "@codemirror/search";
+import { SearchQuery, type SearchCursor, type RegExpCursor } from "@codemirror/search";
 import { highlightTree } from "@lezer/highlight";
 import { syntaxTree } from "@codemirror/language";
-import { languageForPath, syntaxTagHighlighter } from "../../src/features/files/editor/editorLanguage";
+import { languageForPath, syntaxTagHighlighter } from "./lib/editorLanguage";
 import { Chunk } from "@codemirror/merge";
-import { isLintable, syntaxDiagnostics } from "../../src/features/files/editor/editorLint";
-import { stageChunkText, revertChunkText } from "../../src/features/files/editor/editorGit";
-import { editorTyping, tryExpandEmmet } from "../../src/features/files/editor/editorEditing";
+import { isLintable, syntaxDiagnostics } from "./lib/editorLint";
+import { stageChunkText, revertChunkText } from "./lib/editorGit";
+import { editorTyping, tryExpandEmmet } from "./lib/editorEditing";
+
+// The native interpreter calls these by name.
+declare global {
+  var monocodeAnalyze: unknown, monocodeComplete: unknown, monocodeEmmet: unknown, monocodeSearch: unknown, monocodeChunkAction: unknown;
+}
 
 async function stateFor(path: string, source: string, pos = 0, fullParse = false) {
   const language = await languageForPath(path) ?? [];
@@ -37,8 +42,8 @@ function originalState(state: EditorState, source: string, original: string) {
 
 globalThis.monocodeAnalyze = async (path: string, source: string, original: string | null) => {
   const state = await stateFor(path, source, 0, true);
-  const tokensFor = state => {
-    const tokens = [];
+  const tokensFor = (state: EditorState) => {
+    const tokens: { from: number; to: number; kind: string }[] = [];
     highlightTree(syntaxTree(state), syntaxTagHighlighter, (from, to, kind) => tokens.push({ from, to, kind }));
     return tokens;
   };
@@ -78,7 +83,7 @@ globalThis.monocodeComplete = async (path: string, source: string, pos: number, 
       // CodeMirror snippet applications only need state and dispatch to expand.
       if (typeof option.apply === "function") {
         try {
-          option.apply({ state, dispatch: spec => {
+          option.apply({ state, dispatch: (spec: TransactionSpec) => {
             const tr = state.update(spec);
             insert = tr.newDoc.sliceString(result.from, tr.newDoc.length - (source.length - (result.to ?? pos)));
             cursor = tr.newSelection.main.head - result.from;
@@ -94,7 +99,7 @@ globalThis.monocodeComplete = async (path: string, source: string, pos: number, 
 globalThis.monocodeEmmet = async (path: string, source: string, pos: number) => {
   const state = await stateFor(path, source, pos);
   let result = null;
-  tryExpandEmmet({ state, dispatch: spec => {
+  tryExpandEmmet({ state, dispatch: (spec: TransactionSpec) => {
     const tr = state.update(spec);
     result = { formatted: tr.newDoc.toString(), cursorOffset: tr.newSelection.main.head };
   } } as any);
@@ -105,7 +110,8 @@ globalThis.monocodeSearch = (source: string, query: string, replacement: string,
   const state = EditorState.create({ doc: source });
   const search = new SearchQuery({ search: query, replace: replacement, caseSensitive, wholeWord, regexp, literal: true });
   if (!search.valid) return JSON.stringify({ matches: [], invalid: !!query });
-  const cursor = search.getCursor(state);
+  // Typed as a plain Iterator, but both cursor classes it returns expose `value`.
+  const cursor = search.getCursor(state) as SearchCursor | RegExpCursor;
   const matches = [];
   while (!cursor.next().done) {
     const { from, to } = cursor.value;
