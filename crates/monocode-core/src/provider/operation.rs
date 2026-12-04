@@ -67,6 +67,7 @@ pub(super) fn run_operation(
     crate::vcs::git::scm::launch_env::apply_gui_env(&mut command);
     command.envs(&request.settings.environment);
     request.settings.account.apply(request.kind, &mut command)?;
+    let mut prompt_file = None;
     match request.kind {
         Kind::Codex => {
             command.arg("app-server");
@@ -153,7 +154,8 @@ pub(super) fn run_operation(
                 }
             }
             if !system.is_empty() {
-                command.args(["--append-system-prompt", &system.join("\n\n")]);
+                prompt_file =
+                    append_system_prompt(&mut command, &request.binary, &system.join("\n\n"))?;
             }
             if !servers.is_empty() {
                 command.args(["--mcp-config", &json!({"mcpServers":servers}).to_string()]);
@@ -256,11 +258,9 @@ pub(super) fn run_operation(
             // any cancelled process still draining for this provider binding.
             parked::discard_session(&request);
         }
-        (
-            parked::Wire::spawn(&mut command, &request)?,
-            Protocol::new(request),
-            false,
-        )
+        let mut wire = parked::Wire::spawn(&mut command, &request)?;
+        wire.prompt_file = prompt_file;
+        (wire, Protocol::new(request), false)
     };
     let rx = &wire.rx;
     let tail = &wire.tail;
@@ -536,4 +536,61 @@ pub(super) fn run_operation(
         parked::put(wire, protocol);
     }
     result
+}
+
+/// Appends `system` to Claude's system prompt. Rust refuses a newline in an
+/// argument to a batch script such as npm's `claude.cmd`, so a script gets
+/// the text through a private temp file instead. The caller keeps the
+/// returned path alive until the process exits, which deletes the file.
+fn append_system_prompt(
+    command: &mut Command,
+    binary: &Path,
+    system: &str,
+) -> Result<Option<tempfile::TempPath>, String> {
+    let batch = cfg!(windows)
+        && binary
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+    if !batch {
+        command.args(["--append-system-prompt", system]);
+        return Ok(None);
+    }
+    let mut file = tempfile::Builder::new()
+        .prefix("monocode-system-prompt-")
+        .suffix(".md")
+        .tempfile()
+        .map_err(|e| format!("Cannot write Claude's system prompt: {e}"))?;
+    file.write_all(system.as_bytes())
+        .map_err(|e| format!("Cannot write Claude's system prompt: {e}"))?;
+    let path = file.into_temp_path();
+    command.arg("--append-system-prompt-file").arg(&*path);
+    Ok(Some(path))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn batch_claude_gets_its_multiline_system_prompt_from_a_file() {
+        let mut command = Command::new("claude.cmd");
+        let path = append_system_prompt(&mut command, Path::new(r"C:\npm\claude.CMD"), "a\n\nb")
+            .unwrap()
+            .unwrap();
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            args,
+            [OsStr::new("--append-system-prompt-file"), path.as_os_str()]
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\n\nb");
+        let file = path.to_path_buf();
+        drop(path);
+        assert!(!file.exists());
+
+        let mut command = Command::new("claude.exe");
+        let native = append_system_prompt(&mut command, Path::new("claude.exe"), "a\n\nb").unwrap();
+        assert!(native.is_none());
+        assert_eq!(command.get_args().nth(1), Some(OsStr::new("a\n\nb")));
+    }
 }

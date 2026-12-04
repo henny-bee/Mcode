@@ -47,6 +47,9 @@ pub(super) struct Wire {
     // Held until the child is gone, which may be after `Wire` is dropped.
     _registration: Option<process::Registration>,
     _account: Option<crate::provider::accounts::Tracked>,
+    /// Claude's system prompt file for a batch-script launch, deleted once
+    /// the child is gone.
+    pub prompt_file: Option<tempfile::TempPath>,
 }
 #[cfg(unix)]
 fn spawn_process(command: &mut Command) -> std::io::Result<std::process::Child> {
@@ -143,6 +146,7 @@ impl Wire {
             writer: Some(writer),
             _registration: Some(registration),
             _account: Some(account),
+            prompt_file: None,
         })
     }
 }
@@ -162,7 +166,11 @@ impl Drop for Wire {
             self.reader.take(),
             self.stderr_reader.take(),
         ];
-        let held = (self._registration.take(), self._account.take());
+        let held = (
+            self._registration.take(),
+            self._account.take(),
+            self.prompt_file.take(),
+        );
         thread::spawn(move || {
             process::retire_pid(pid, || {
                 for t in threads.into_iter().flatten() {
