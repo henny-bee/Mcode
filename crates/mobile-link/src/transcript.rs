@@ -78,7 +78,13 @@ impl Markdown {
         } else {
             0
         };
-        let start = self.blocks.get(keep).map(|b| b.start).unwrap_or(0);
+        // With nothing kept, parse from the first byte: an old block's offset
+        // can lie past the end of new text or inside one of its characters.
+        let start = if keep == 0 {
+            0
+        } else {
+            self.blocks[keep].start
+        };
         self.blocks.truncate(keep);
         self.blocks.extend(parse_blocks(id, &text[start..], start));
         self.source.clear();
@@ -1353,6 +1359,17 @@ mod tests {
                 md.update("item",&source[..end]);
                 assert_eq!(md.blocks,parse_blocks("item",&source[..end],0),"prefix {:?}",&source[..end]);
             }
+        }
+    }
+    #[test]
+    fn replaced_markdown_matches_a_complete_parse() {
+        // The old first block starts at byte 2: past the end of "A", inside
+        // "é", and after "Hi" in the last one.
+        for text in ["A", "aé", "Hi there"] {
+            let mut md = Markdown::default();
+            md.update("m", "\n\nHello");
+            md.update("m", text);
+            assert_eq!(md.blocks, parse_blocks("m", text, 0), "{text:?}");
         }
     }
     #[test]
