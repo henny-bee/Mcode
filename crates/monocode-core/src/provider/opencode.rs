@@ -32,6 +32,7 @@ impl Drop for StreamStop {
 struct Server {
     child: std::process::Child,
     url: String,
+    password: String,
     _registration: process::Registration,
     _account: crate::provider::accounts::Tracked,
 }
@@ -305,7 +306,12 @@ fn connect(
             {
                 process::mark_idle(found.server.child.id(), false);
                 return Ok((
-                    Client::new(found.server.url.clone(), directory, false, None),
+                    Client::new(
+                        found.server.url.clone(),
+                        directory,
+                        false,
+                        Some(found.server.password.clone()),
+                    ),
                     Some(found.server),
                 ));
             }
@@ -314,8 +320,12 @@ fn connect(
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     drop(listener);
+    // Any local process can reach the port, so the server only answers
+    // requests that carry this password.
+    let password = format!("{:032x}", rand::random::<u128>());
     let mut child = command(request)?
         .args(["serve", "--hostname=127.0.0.1", &format!("--port={port}")])
+        .env("OPENCODE_SERVER_PASSWORD", &password)
         .spawn()
         .map_err(|e| e.to_string())?;
     let registration = process::register(child.id());
@@ -346,6 +356,7 @@ fn connect(
     let mut server = Server {
         child,
         url: String::new(),
+        password,
         _registration: registration,
         _account: account,
     };
@@ -360,7 +371,8 @@ fn connect(
         match receive.recv_timeout(TICK) {
             Ok(url) => {
                 server.url = url.clone();
-                return Ok((Client::new(url, directory, false, None), Some(server)));
+                let password = Some(server.password.clone());
+                return Ok((Client::new(url, directory, false, password), Some(server)));
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err("OpenCode server exited before reporting a URL".into());
