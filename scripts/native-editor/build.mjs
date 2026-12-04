@@ -17,16 +17,6 @@ const options = {
   target: "es2020",
   minify: true,
   nodePaths: [path.join(here, "node_modules")],
-  plugins: [{
-    name: "native-paths",
-    setup(build) {
-      // Shared frontend helpers resolve from the repository root. Keep their
-      // editor extensions on this bundle's package instances as well.
-      build.onResolve({ filter: /^@(codemirror|lezer|replit)\// }, args => ({ path: fileURLToPath(import.meta.resolve(args.path)) }));
-      build.onResolve({ filter: /platform\/tauri\/fs$/ }, () => ({ path: "basename", namespace: "native" }));
-      build.onLoad({ filter: /.*/, namespace: "native" }, () => ({ contents: 'export const basename = path => path.replace(/\\\\/g, "/").replace(/\\/+$/, "").split("/").pop() || "/";' }));
-    },
-  }],
 };
 await build(options);
 await build({ ...options, entryPoints: ["format.ts"], outfile: asset.replace("native-editor.js", "native-format.js") });
@@ -42,7 +32,7 @@ if (search.matches.length !== 2 || search.matches[0].insert !== "hello!") throw 
 const formatter = vm.createContext({});
 vm.runInContext(await readFile(asset.replace("native-editor.js", "native-format.js"), "utf8"), formatter);
 if (JSON.parse(await formatter.monocodeFormat("a.json", '{"a":1}', 0)).formatted !== '{ "a": 1 }\n') throw new Error("Format smoke check failed");
-const paletteBuild = await build({ ...options, entryPoints: [], stdin: { contents: 'import { WORKSPACE_THEMES } from "../../src/features/settings/model/workspaceThemes"; globalThis.palettes = Object.fromEntries(WORKSPACE_THEMES.map(t => [t.id, { dark: { ...t.dark.syntax, heading: t.dark.heading }, light: { ...t.light.syntax, heading: t.light.heading } }]));', resolveDir: here }, write: false });
+const paletteBuild = await build({ ...options, entryPoints: [], stdin: { contents: 'import { WORKSPACE_THEMES } from "./lib/workspaceThemes"; globalThis.palettes = Object.fromEntries(WORKSPACE_THEMES.map(t => [t.id, { dark: { ...t.dark.syntax, heading: t.dark.heading }, light: { ...t.light.syntax, heading: t.light.heading } }]));', resolveDir: here }, write: false });
 const palettes = vm.createContext({});
 vm.runInContext(paletteBuild.outputFiles[0].text, palettes);
 await writeFile(asset.replace("native-editor.js", "editor-palettes.json"), JSON.stringify(palettes.palettes, null, 2) + "\n");

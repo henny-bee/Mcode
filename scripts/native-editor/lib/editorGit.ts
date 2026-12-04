@@ -25,7 +25,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import type { UnifiedLine } from "../../source-control/model/unifiedDiff";
+import type { UnifiedLine } from "./unifiedDiff";
 import { EDITOR_LINE_HEIGHT_PX } from "./editorMetrics";
 
 const DIFF_CONFIG = { scanLimit: 5_000, timeout: 100 };

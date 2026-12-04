@@ -22,7 +22,7 @@ Type `r` then Enter in that terminal to rebuild and restart.
 - `crates/monocode-gpui/` is the desktop app, built with GPUI. It has its own Cargo workspace and lockfile.
 - `vendor/gpui-pre*/` is the vendored GPUI framework, with the changes listed in [NOTICE](NOTICE).
 - `mobile/` is the mobile companion app.
-- `src/` is TypeScript from Monocode's old React app. The app doesn't run it, but the editor and Settings arcade generators in `scripts/` build from it.
+- `scripts/native-editor/` and `scripts/native-settings/` build the editor and Settings arcade JavaScript in `crates/monocode-gpui/assets/` from the TypeScript next to them. After changing that TypeScript, run `node scripts/native-editor/build.mjs` or `node scripts/native-settings/build-arcade.mjs` and commit the rebuilt assets. CI fails if they don't match.
 - `docs/native/` has the [native guide](docs/native/README.md) and its [architecture notes](docs/native/migration.md).
 
 ## Before you push

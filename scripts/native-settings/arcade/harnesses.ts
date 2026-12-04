@@ -1,5 +1,4 @@
-// The arcade games need only the provider list. On macOS and Linux the
-// arcade build swaps in the same list (scripts/native-settings/build-arcade.mjs).
+/** A provider id: the arcade games spawn its logo as a pickup. */
 export type HarnessId =
   | "claude"
   | "codex"
