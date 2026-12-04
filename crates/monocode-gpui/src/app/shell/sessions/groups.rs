@@ -775,6 +775,12 @@ impl Shell {
             cx.notify();
             return;
         }
+        // A tab in another window could still send to the deleted session.
+        if self.open_in_other_window(id, cx) {
+            self.error = Some("Close this session in your other windows before deleting it".into());
+            cx.notify();
+            return;
+        }
         if !self.session_summaries.contains_key(&id) || !self.deleting.insert(id) {
             return;
         }
@@ -810,7 +816,10 @@ impl Shell {
             let _ = this.update(cx, |this, cx| {
                 this.deleting.remove(&id);
                 match result {
-                    Ok(()) => this.forget_session(id, cx),
+                    Ok(()) => {
+                        this.forget_session(id, true, cx);
+                        this.share_deletion(id, cx);
+                    }
                     Err(error) => {
                         this.error = Some(format!("Could not delete the session: {error}"))
                     }
@@ -821,7 +830,9 @@ impl Shell {
             });
         }));
     }
-    fn forget_session(&mut self, id: i64, cx: &mut Context<Self>) {
+    /// Drops a deleted session from this window. Only the window that ran
+    /// the delete `save`s the folders: another window's copy may be stale.
+    pub(crate) fn forget_session(&mut self, id: i64, save: bool, cx: &mut Context<Self>) {
         // A tab opened on it while the store was deleting keeps it alive.
         if self.workspace.tab_of(id).is_some() {
             return;
@@ -868,10 +879,12 @@ impl Shell {
         for project in projects {
             let groups = self.groups.get_mut(&project).unwrap();
             groups.remove_sessions(&[id]);
-            let groups = groups.clone();
-            self.store_write("save folders", cx, move |s| {
-                s.save_groups(&project, &groups)
-            });
+            if save {
+                let groups = groups.clone();
+                self.store_write("save folders", cx, move |s| {
+                    s.save_groups(&project, &groups)
+                });
+            }
         }
         self.persist(cx);
     }
