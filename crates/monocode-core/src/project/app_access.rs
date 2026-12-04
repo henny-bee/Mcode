@@ -241,8 +241,10 @@ pub fn launch_settings(
         }
         settings.model_settings.extend(values);
     }
+    // `settings` arrive as the caller's own, so its access is the ceiling: a
+    // thread may start a session with less access than it has, never more.
     if let Some(mode) = input["runtimeMode"].as_str() {
-        settings.access = AccessMode::from_id(mode);
+        settings.access = AccessMode::from_id(mode).min(settings.access);
     }
     let workspace = input["workspaceMode"].as_str().unwrap_or("current");
     if input.get("worktreeBase").is_some() && workspace != "worktree" {
