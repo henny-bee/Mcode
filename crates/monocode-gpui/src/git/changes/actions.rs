@@ -18,12 +18,25 @@ impl Changes {
     }
 
     /// `window.alert`.
-    pub(super) fn fail(error: String, window: &mut Window, cx: &mut App) {
+    pub(crate) fn fail(error: String, window: &mut Window, cx: &mut App) {
         drop(window.prompt(PromptLevel::Critical, &error, None, &["OK"], cx));
     }
 
+    /// The question and OK label asked before discarding `file`'s changes.
+    pub(crate) fn discard_question(file: &ChangedFile) -> (String, &'static str) {
+        let name = basename(&file.relative);
+        if file.status == "untracked" {
+            (format!("Delete untracked file {name}?"), "Delete")
+        } else {
+            (
+                format!("Discard changes in {name}? This cannot be undone."),
+                "Discard",
+            )
+        }
+    }
+
     /// confirmNative: Tauri's `ask` with the OK label it was given.
-    pub(super) fn confirm(
+    pub(crate) fn confirm(
         message: String,
         ok: &'static str,
         window: &mut Window,
@@ -106,18 +119,8 @@ impl Changes {
             start(self, window, cx);
             return;
         }
-        let name = basename(&file.relative).to_owned();
-        let untracked = file.status == "untracked";
-        let ask = Self::confirm(
-            if untracked {
-                format!("Delete untracked file {name}?")
-            } else {
-                format!("Discard changes in {name}? This cannot be undone.")
-            },
-            if untracked { "Delete" } else { "Discard" },
-            window,
-            cx,
-        );
+        let (message, ok) = Self::discard_question(&file);
+        let ask = Self::confirm(message, ok, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if ask.await {
                 let _ = this.update_in(cx, start);

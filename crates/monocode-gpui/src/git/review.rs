@@ -289,6 +289,9 @@ pub(crate) struct ReviewPane {
     pending_close: Option<(usize, bool)>,
     close_prompted: bool,
     menu: Option<(usize, Point<gpui::Pixels>, Entity<Menu>, Subscription)>,
+    /// The window the pane last drew in. Diff events arrive without one, and
+    /// their confirmations and errors are prompts there.
+    window: Option<gpui::AnyWindowHandle>,
     _subscriptions: Vec<Subscription>,
 }
 struct FileTabDrag {
@@ -419,6 +422,7 @@ impl ReviewPane {
             pending_close: None,
             close_prompted: false,
             menu: None,
+            window: None,
             _subscriptions: subscriptions,
         };
         let tabs = this.state.tabs.clone();
@@ -573,10 +577,6 @@ impl ReviewPane {
     }
 }
 
-fn log_error(error: &str) {
-    eprintln!("monocode: review action failed: {error}");
-}
-
 /// Polls every future to completion; the workers share one queue.
 async fn futures_join_all(workers: Vec<impl std::future::Future<Output = ()>>) {
     let mut workers: Vec<_> = workers.into_iter().map(Box::pin).collect();
@@ -599,6 +599,7 @@ impl Render for ReviewPane {
         {
             window.focus(&self.focus, cx);
         }
+        self.window = Some(window.window_handle());
         self.prompt_close(window, cx);
         // PaneTree's reveal: the files fade in once the pane has arrived.
         if cx.reduce_motion() {
