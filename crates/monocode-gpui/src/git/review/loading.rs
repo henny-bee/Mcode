@@ -583,9 +583,19 @@ impl ReviewPane {
                 else {
                     return;
                 };
+                let base = loaded.diff.original.clone();
                 (
                     id.clone(),
-                    Box::new(move || scm::stage_contents(&cwd, &relative, next.as_bytes())),
+                    Box::new(move || {
+                        // `next` is the staged copy this diff loaded plus one
+                        // hunk. Writing it over a newer stage would undo that.
+                        if scm::file_diff(&cwd, &relative, false)?.original != base {
+                            return Err("The staged changes in this file changed since the \
+                                        diff loaded. Stage the hunk again after it reloads."
+                                .into());
+                        }
+                        scm::stage_contents(&cwd, &relative, next.as_bytes())
+                    }),
                 )
             }
         };

@@ -299,6 +299,55 @@ fn discarding_a_file_asks_first(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn staging_a_hunk_keeps_a_hunk_staged_since_the_diff_loaded(cx: &mut gpui::TestAppContext) {
+    let repo = Repo::new();
+    let cwd = repo.cwd();
+    let staged: String = (1..=12).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(repo.0.join("a.txt"), &staged).unwrap();
+    repo.git(&["add", "a.txt"]);
+    let edited = staged
+        .replace("line 1\n", "one\n")
+        .replace("line 12\n", "twelve\n");
+    std::fs::write(repo.0.join("a.txt"), &edited).unwrap();
+    let window = cx.update(|cx| {
+        cx.open_window(Default::default(), |_, cx| {
+            let git = cx.new(|cx| ProjectGit::new(cwd.clone(), cx));
+            cx.new(|cx| ReviewPane::new(git, Default::default(), cx))
+        })
+        .unwrap()
+    });
+    window
+        .update(cx, |pane, _, cx| {
+            pane.open(
+                ReviewTab::Changes {
+                    cwd: cwd.clone(),
+                    path: None,
+                    staged: None,
+                },
+                cx,
+            );
+            pane.set_visible(true, cx);
+        })
+        .unwrap();
+    let visual = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.run_until_parked();
+    // The first hunk is staged before the review reloads.
+    let first = diff::stage_chunk(&staged, &edited, 0).unwrap();
+    scm::stage_contents(&repo.0, "a.txt", first.as_bytes()).unwrap();
+    window
+        .update(visual, |pane, _, cx| {
+            pane.sources[0].view.update(cx, |_, cx| {
+                cx.emit(DiffEvent::StageHunk("unstaged:a.txt".into(), 1))
+            })
+        })
+        .unwrap();
+    visual.run_until_parked();
+    assert!(visual.has_pending_prompt(), "the stale stage is reported");
+    let index = scm::file_diff(&repo.0, "a.txt", false).unwrap().original;
+    assert_eq!(index, first);
+}
+
+#[gpui::test]
 fn closed_diff_cache_is_scoped_and_bounded(cx: &mut gpui::TestAppContext) {
     let git = cx.new(|cx| ProjectGit::new("~".into(), cx));
     let pane = cx.new(|cx| ReviewPane::new(git.clone(), Default::default(), cx));
