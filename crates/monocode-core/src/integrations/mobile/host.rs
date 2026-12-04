@@ -42,6 +42,7 @@ const APP_METHODS: &[&str] = &[
     "session.rename",
     "session.delete",
     "session.archive",
+    "session.cut",
     "mono.document",
     "mono.profile",
     "mono.update",

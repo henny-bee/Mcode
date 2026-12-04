@@ -125,6 +125,29 @@ async fn usage_continuation_commands_reach_the_desktop_with_their_state_tokens()
 }
 
 #[tokio::test]
+async fn fork_rewind_and_edit_reach_the_desktop() {
+    let (host, events, peer) = paired();
+    let answering = tokio::spawn(async move {
+        let Ok(Event::Request(request)) = events.recv().await else {
+            panic!("expected a request");
+        };
+        assert_eq!(request.method, "session.cut");
+        request.reply(Ok(json!({"sessionId":"s"})));
+    });
+    let params = json!({"conversationId":"s","turnId":"t","cut":"fork"});
+    let result = host
+        .handle(
+            &peer,
+            json!({"version":VERSION,"id":"cut","method":"session.cut","params":params}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["sessionId"], "s");
+    answering.await.unwrap();
+    std::fs::remove_dir_all(host.path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
 async fn requests_reach_the_app_scoped_to_the_device_and_return_its_answer() {
     let (host, events, peer) = paired();
     let answering = tokio::spawn(async move {
