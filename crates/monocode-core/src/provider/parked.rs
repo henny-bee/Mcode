@@ -37,7 +37,8 @@ impl Write for Input {
     }
 }
 pub(super) struct Wire {
-    pub child: std::process::Child,
+    /// Moved out by `drop`, which retires it on a background thread.
+    pub child: std::mem::ManuallyDrop<std::process::Child>,
     pub stdin: Input,
     pub rx: mpsc::Receiver<Result<Vec<u8>, String>>,
     pub tail: Arc<Mutex<Vec<u8>>>,
@@ -47,6 +48,9 @@ pub(super) struct Wire {
     // Held until the child is gone, which may be after `Wire` is dropped.
     _registration: Option<process::Registration>,
     _account: Option<crate::provider::accounts::Tracked>,
+    /// Claude's system prompt file for a batch-script launch, deleted once
+    /// the child is gone.
+    pub prompt_file: Option<tempfile::TempPath>,
 }
 #[cfg(unix)]
 fn spawn_process(command: &mut Command) -> std::io::Result<std::process::Child> {
@@ -132,7 +136,7 @@ impl Wire {
             }
         });
         Ok(Self {
-            child,
+            child: std::mem::ManuallyDrop::new(child),
             stdin: Input {
                 sender: Some(writes),
             },
@@ -143,6 +147,7 @@ impl Wire {
             writer: Some(writer),
             _registration: Some(registration),
             _account: Some(account),
+            prompt_file: None,
         })
     }
 }
@@ -150,44 +155,35 @@ impl Drop for Wire {
     /// Close stdin and let the provider exit on its own before any signal, on
     /// a background thread: `process::retire_pid` explains why a hard kill can
     /// sign Claude out. Pool locks and turn completion never wait on this.
-    #[cfg(unix)]
     fn drop(&mut self) {
         self.stdin.sender.take();
         // Disconnect before joining so a bounded stdout sender cannot deadlock.
         let (_, empty) = mpsc::channel();
         drop(std::mem::replace(&mut self.rx, empty));
-        let pid = self.child.id();
+        // SAFETY: `drop` runs once, and nothing reads `child` after this.
+        let child = unsafe { std::mem::ManuallyDrop::take(&mut self.child) };
         let threads = [
             self.writer.take(),
             self.reader.take(),
             self.stderr_reader.take(),
         ];
-        let held = (self._registration.take(), self._account.take());
+        let held = (
+            self._registration.take(),
+            self._account.take(),
+            self.prompt_file.take(),
+        );
         thread::spawn(move || {
-            process::retire_pid(pid, || {
+            let join = || {
                 for t in threads.into_iter().flatten() {
                     let _ = t.join();
                 }
-            });
+            };
+            #[cfg(unix)]
+            process::retire_pid(child.id(), join);
+            #[cfg(windows)]
+            process::retire_child(child, join);
             drop(held);
         });
-    }
-    #[cfg(not(unix))]
-    fn drop(&mut self) {
-        process::terminate(&mut self.child);
-        self.stdin.sender.take();
-        if let Some(writer) = self.writer.take() {
-            let _ = writer.join();
-        }
-        // Disconnect before joining so a bounded stdout sender cannot deadlock.
-        let (_, empty) = mpsc::channel();
-        drop(std::mem::replace(&mut self.rx, empty));
-        if let Some(t) = self.reader.take() {
-            let _ = t.join();
-        }
-        if let Some(t) = self.stderr_reader.take() {
-            let _ = t.join();
-        }
     }
 }
 pub(super) struct Parked {
@@ -506,14 +502,24 @@ fn park_cancelled(wire: Wire, protocol: Protocol, binding: &Binding, epoch: u64)
 
 pub fn discard_worktree(path: &Path) {
     let root = path.to_string_lossy();
+    let mut retired = Vec::new();
     idle_pool().lock().unwrap().retain(|p| {
-        !crate::files::is_equal_or_inside(&p.protocol.request.cwd.to_string_lossy(), &root)
+        let inside =
+            crate::files::is_equal_or_inside(&p.protocol.request.cwd.to_string_lossy(), &root);
+        if inside {
+            retired.push(p.wire.child.id());
+        }
+        !inside
     });
     for (binding, epoch) in epochs().lock().unwrap().iter_mut() {
         if crate::files::is_equal_or_inside(&binding.cwd.to_string_lossy(), &root) {
             *epoch += 1;
         }
     }
+    // Windows cannot delete a directory that a live process works in, and the
+    // caller removes the worktree next.
+    #[cfg(windows)]
+    process::wait_retired(&retired);
 }
 
 pub(super) fn forget_session(kind: Kind, session: &str, account: &str, cwd: &Path) {

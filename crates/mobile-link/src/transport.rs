@@ -99,16 +99,18 @@ where
     let watcher = Arc::new(watcher);
     let slots = Arc::new(Semaphore::new(32));
     while let Some(incoming) = endpoint.accept().await {
-        let Ok(permit) = slots.clone().try_acquire_owned() else {
-            incoming.refuse();
-            continue;
-        };
+        let slots = slots.clone();
         let handler = handler.clone();
         let watcher = watcher.clone();
         let gate = gate.clone();
         tokio::spawn(async move {
-            let _permit = permit;
             let Ok(Ok(connection)) = timeout(Duration::from_secs(10), incoming).await else {
+                return;
+            };
+            // Only a finished handshake, which the gate has already checked,
+            // takes a slot: one that stalls cannot keep paired phones out.
+            let Ok(_permit) = slots.try_acquire_owned() else {
+                connection.close(0_u32.into(), b"Too many connections");
                 return;
             };
             let Some(certs) = connection.peer_identity().and_then(|v| {
@@ -882,6 +884,48 @@ mod tests {
         .is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         endpoint.close(0_u32.into(), b"Test complete");
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stalled_handshakes_leave_connection_slots_to_paired_phones() {
+        let desktop = Identity::generate().unwrap();
+        let phone = Identity::generate().unwrap();
+        let gate = Gate::default();
+        gate.allow(phone.fingerprint().unwrap(), None);
+        let server =
+            server_endpoint(&desktop, gate.clone(), "127.0.0.1:0".parse().unwrap()).unwrap();
+        let task = tokio::spawn(serve(
+            server.clone(),
+            gate,
+            |_, request| async move { Ok(request) },
+            no_watch,
+        ));
+        // A stranger's first packets, sent on by a socket that never answers.
+        let pin = desktop.fingerprint().unwrap();
+        let bind = || tokio::net::UdpSocket::bind("127.0.0.1:0");
+        let (capture, silent) = (bind().await.unwrap(), bind().await.unwrap());
+        let mut stranger = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        stranger
+            .set_default_client_config(tls::client(&Identity::generate().unwrap(), &pin).unwrap());
+        let (mut pending, mut packet) = (Vec::new(), [0; 2048]);
+        for _ in 0..40 {
+            pending.push(
+                stranger
+                    .connect(capture.local_addr().unwrap(), "x")
+                    .unwrap(),
+            );
+            let length = capture.recv(&mut packet).await.unwrap();
+            let to = server.local_addr().unwrap();
+            silent.send_to(&packet[..length], to).await.unwrap();
+        }
+        let address = [Address {
+            host: "127.0.0.1".into(),
+            port: server.local_addr().unwrap().port(),
+        }];
+        let result = exchange(&phone, &pin, &address, json!("paired")).await;
+        assert_eq!(result.unwrap(), json!("paired"));
+        server.close(0_u32.into(), b"Test complete");
         task.await.unwrap();
     }
 

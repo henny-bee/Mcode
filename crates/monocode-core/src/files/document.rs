@@ -252,14 +252,43 @@ fn document_from_bytes(
             "This file contains lines too long to edit (maximum 16 KB per line).".into(),
         ));
     }
-    let crlf = raw.contains("\r\n");
+    // New lines take the file's most common break, so one stray CRLF
+    // doesn't make a LF file's edits CRLF.
+    let (_, breaks) = split_breaks(raw);
+    let count = |eol: &str| breaks.iter().filter(|b| **b == eol).count();
+    let (crlf, cr, lf) = (count("\r\n"), count("\r"), count("\n"));
     Ok(Document::Text(TextDocument {
         text,
-        crlf,
-        cr: !crlf && raw.contains('\r'),
+        crlf: crlf > lf && crlf >= cr,
+        cr: cr > lf && cr > crlf,
         bom,
         disk: bytes,
     }))
+}
+
+/// Splits text at each line break, keeping which break each line had:
+/// `"a\r\nb\rc"` -> `(["a", "b", "c"], ["\r\n", "\r"])`.
+fn split_breaks(raw: &str) -> (Vec<&str>, Vec<&'static str>) {
+    let bytes = raw.as_bytes();
+    let (mut lines, mut breaks) = (Vec::new(), Vec::new());
+    let (mut start, mut at) = (0, 0);
+    while at < bytes.len() {
+        let eol = match bytes[at] {
+            b'\r' if bytes.get(at + 1) == Some(&b'\n') => "\r\n",
+            b'\r' => "\r",
+            b'\n' => "\n",
+            _ => {
+                at += 1;
+                continue;
+            }
+        };
+        lines.push(&raw[start..at]);
+        breaks.push(eol);
+        at += eol.len();
+        start = at;
+    }
+    lines.push(&raw[start..]);
+    (lines, breaks)
 }
 
 pub fn is_video_path(path: &Path) -> bool {
@@ -284,18 +313,54 @@ pub fn is_video_path(path: &Path) -> bool {
 }
 
 impl TextDocument {
+    /// The bytes to save for `text`: each line keeps the break it had on
+    /// disk, matched by a line diff, and new lines take the file's break.
     pub fn encode(&self, text: &str) -> Vec<u8> {
         let mut out = if self.bom {
             vec![0xef, 0xbb, 0xbf]
         } else {
             Vec::new()
         };
-        if self.crlf {
-            out.extend_from_slice(text.replace('\n', "\r\n").as_bytes());
+        let eol = if self.crlf {
+            "\r\n"
         } else if self.cr {
-            out.extend_from_slice(text.replace('\n', "\r").as_bytes());
+            "\r"
         } else {
-            out.extend_from_slice(text.as_bytes());
+            "\n"
+        };
+        let disk = self
+            .disk
+            .strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(&self.disk);
+        let (old_lines, old_breaks) = split_breaks(std::str::from_utf8(disk).unwrap_or(""));
+        if old_breaks.iter().all(|b| *b == eol) {
+            out.extend_from_slice(text.replace('\n', eol).as_bytes());
+            return out;
+        }
+        let lines: Vec<&str> = text.split('\n').collect();
+        let mut breaks = vec![eol; lines.len()];
+        // The deadline bounds the diff of a large rewrite; past it, the lines
+        // left over pair up in order.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let ops = similar::capture_diff_slices_deadline(
+            similar::Algorithm::Myers,
+            &old_lines,
+            &lines,
+            Some(deadline),
+        );
+        // Equal lines, and edited lines paired in order, keep their break.
+        for op in ops {
+            for (new, old) in op.new_range().zip(op.old_range()) {
+                if let Some(&old) = old_breaks.get(old) {
+                    breaks[new] = old;
+                }
+            }
+        }
+        for (ix, line) in lines.iter().enumerate() {
+            if ix > 0 {
+                out.extend_from_slice(breaks[ix - 1].as_bytes());
+            }
+            out.extend_from_slice(line.as_bytes());
         }
         out
     }
@@ -461,6 +526,30 @@ mod tests {
             );
         }
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn saves_keep_the_break_of_each_untouched_line() {
+        let encode = |disk: &[u8], text: &str| {
+            let Document::Text(doc) =
+                document_from_bytes(Path::new("a.txt"), disk.to_vec(), MAX_TEXT_BYTES).unwrap()
+            else {
+                panic!("text document")
+            };
+            doc.encode(text)
+        };
+        // A mostly-LF file with one CRLF line.
+        assert_eq!(
+            encode(
+                b"one\ntwo\r\nthree\nfour\n",
+                "ONE\ntwo\nthree\nfour\nfive\n"
+            ),
+            b"ONE\ntwo\r\nthree\nfour\nfive\n"
+        );
+        // A lone CR inside a CRLF file.
+        assert_eq!(
+            encode(b"a\r\nb\rc\r\n", "a\nb\nc\nd\n"),
+            b"a\r\nb\rc\r\nd\r\n"
+        );
     }
     #[test]
     fn binary_invalid_utf8_and_long_lines_are_explicit() {

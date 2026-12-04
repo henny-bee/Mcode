@@ -78,7 +78,6 @@ fn host_arguments(command: &str, args: Value) -> Result<(String, Value), String>
             | "git_stage_file"
             | "git_unstage_file"
             | "git_discard_file"
-            | "git_discard_all"
             | "git_stage_all"
             | "git_unstage_all"
             | "git_commit"

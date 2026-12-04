@@ -355,7 +355,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let signature = json!([request.method, request.params]).to_string();
+        // A digest, not the request: a kept receipt would otherwise hold the
+        // message's attachments for as long as it stays in the list.
+        let signature = monocode_core::mono::files::content_hash(
+            &json!([request.method, request.params]).to_string(),
+        );
         match self.mobile.receipts.get(&request.command_id) {
             Some(Receipt::Pending(seen) | Receipt::Done(seen, _)) if *seen != signature => {
                 return request.reply(Err(

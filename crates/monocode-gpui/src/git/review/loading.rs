@@ -1,4 +1,5 @@
 use super::*;
+use crate::git::changes::Changes;
 
 impl ReviewPane {
     pub(crate) fn set_deferred(&mut self, deferred: bool, cx: &mut Context<Self>) {
@@ -521,27 +522,53 @@ impl ReviewPane {
             return;
         };
         let cwd = PathBuf::from(cwd);
-        let (id, work): (SharedString, Box<dyn FnOnce() -> Result<(), String> + Send>) = match event
-        {
+        let view = source.view.clone();
+        let (id, work): (SharedString, Work) = match event {
             DiffEvent::Comment(text) => {
                 cx.emit(ReviewEvent::Comment(text.clone()));
                 return;
             }
-            DiffEvent::StageFile(id) | DiffEvent::DiscardFile(id) => {
+            DiffEvent::StageFile(id) => {
                 let Some(relative) = id.strip_prefix("unstaged:").map(str::to_owned) else {
                     return;
                 };
-                let stage = matches!(event, DiffEvent::StageFile(_));
                 (
                     id.clone(),
-                    Box::new(move || {
-                        if stage {
-                            scm::stage_file(&cwd, &relative)
-                        } else {
-                            scm::discard_file(&cwd, &relative)
-                        }
-                    }),
+                    Box::new(move || scm::stage_file(&cwd, &relative)),
                 )
+            }
+            DiffEvent::DiscardFile(id) => {
+                let Some(relative) = id.strip_prefix("unstaged:").map(str::to_owned) else {
+                    return;
+                };
+                let Some(file) = source
+                    .files
+                    .iter()
+                    .flatten()
+                    .find(|f| f.relative == relative)
+                else {
+                    return;
+                };
+                // Discarding can't be undone, so it asks first, as Changes does.
+                let (message, ok) = Changes::discard_question(file);
+                let Some(ask) = self.window.and_then(|window| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            Changes::confirm(message, ok, window, cx)
+                        })
+                        .ok()
+                }) else {
+                    return;
+                };
+                let id = id.clone();
+                cx.spawn(async move |this, cx| {
+                    if ask.await {
+                        let work: Work = Box::new(move || scm::discard_file(&cwd, &relative));
+                        let _ = this.update(cx, |_, cx| Self::run_action(view, id, work, cx));
+                    }
+                })
+                .detach();
+                return;
             }
             DiffEvent::StageHunk(id, chunk) => {
                 let Some(relative) = id.strip_prefix("unstaged:").map(str::to_owned) else {
@@ -556,15 +583,30 @@ impl ReviewPane {
                 else {
                     return;
                 };
+                let base = loaded.diff.original.clone();
                 (
                     id.clone(),
-                    Box::new(move || scm::stage_contents(&cwd, &relative, next.as_bytes())),
+                    Box::new(move || {
+                        // `next` is the staged copy this diff loaded plus one
+                        // hunk. Writing it over a newer stage would undo that.
+                        if scm::file_diff(&cwd, &relative, false)?.original != base {
+                            return Err("The staged changes in this file changed since the \
+                                        diff loaded. Stage the hunk again after it reloads."
+                                .into());
+                        }
+                        scm::stage_contents(&cwd, &relative, next.as_bytes())
+                    }),
                 )
             }
         };
-        let view = source.view.clone();
+        Self::run_action(view, id, work, cx);
+    }
+
+    /// Runs `work` off the UI thread with the file busy, then rereads Git
+    /// and shows an error as the Changes panel does.
+    fn run_action(view: Entity<DiffView>, id: SharedString, work: Work, cx: &mut Context<Self>) {
         view.update(cx, |v, cx| {
-            v.busy_id = Some(id.clone());
+            v.busy_id = Some(id);
             cx.notify();
         });
         let task = cx.background_executor().spawn(async move { work() });
@@ -576,11 +618,13 @@ impl ReviewPane {
                     cx.notify();
                 });
                 this.git.update(cx, |git, cx| git.changed(cx));
-                if let Err(error) = result {
-                    log_error(&error);
+                if let (Err(error), Some(window)) = (result, this.window) {
+                    let _ = window.update(cx, |_, window, cx| Changes::fail(error, window, cx));
                 }
             });
         })
         .detach();
     }
 }
+
+type Work = Box<dyn FnOnce() -> Result<(), String> + Send>;

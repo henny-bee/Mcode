@@ -268,22 +268,39 @@ pub fn resolve(found: &Found, session: i64, cwd: &Path, at: u64) -> Contribution
     } else {
         found.checkouts.iter().map(|path| cwd.join(path)).collect()
     };
+    // The checkout comes from the agent's command, and a repository's config
+    // can make Git run programs. Only checkouts inside the session's folder
+    // are read, and there Git skips signature checks and diff helpers.
+    let Ok(root) = cwd.canonicalize() else {
+        return contribution;
+    };
     // A batched command can commit in several checkouts. The confirmed hash
     // identifies which one contains each commit, even if another command failed.
-    let Some(out) = checkouts.iter().find_map(|checkout| {
-        crate::vcs::git::git(
-            checkout,
-            &[
-                "show",
-                "--numstat",
-                "--no-renames",
-                "--format=%H %ct",
-                &found.reference,
-                "--",
-            ],
-        )
-        .ok()
-    }) else {
+    let Some(out) = checkouts
+        .iter()
+        .filter(|checkout| {
+            checkout
+                .canonicalize()
+                .is_ok_and(|path| path.starts_with(&root))
+        })
+        .find_map(|checkout| {
+            crate::vcs::git::git(
+                checkout,
+                &[
+                    "show",
+                    "--no-show-signature",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--numstat",
+                    "--no-renames",
+                    "--format=%H %ct",
+                    &found.reference,
+                    "--",
+                ],
+            )
+            .ok()
+        })
+    else {
         return contribution;
     };
     let mut lines = out.lines();
@@ -483,9 +500,10 @@ mod tests {
     fn commits_resolve_in_the_command_checkout() {
         let root = tempfile::tempdir().unwrap();
         let session = root.path().join("session");
-        let repo = root.path().join("checkouts").join("feature checkout");
-        std::fs::create_dir_all(&session).unwrap();
+        let repo = session.join("checkouts").join("feature checkout");
+        let outside = root.path().join("outside");
         std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
         let git = |args: &[&str]| crate::vcs::git::git(&repo, args).unwrap();
         git(&["init", "-q"]);
         git(&["config", "user.email", "mono@example.com"]);
@@ -500,8 +518,8 @@ mod tests {
         for input in [
             serde_json::json!({"command":format!("git -C {quoted} commit -m 'Add a'")}),
             serde_json::json!({"command":format!("git -C{quoted} -ccore.hooksPath=unused commit -m 'Add a'")}),
-            serde_json::json!({"command":"git -C checkouts -C 'feature checkout' -c core.hooksPath=unused commit -m 'Add a'","cwd":root.path()}),
-            serde_json::json!({"cmd":"git -C 'checkouts/feature checkout' commit -m 'Add a'","workdir":".."}),
+            serde_json::json!({"command":"git -C checkouts -C 'feature checkout' -c core.hooksPath=unused commit -m 'Add a'","cwd":session}),
+            serde_json::json!({"cmd":"git -C 'checkouts/feature checkout' commit -m 'Add a'","workdir":"../session"}),
             serde_json::json!({"cmd":"git commit -m 'Add a'","workdir":repo}),
             serde_json::json!({"command":"git -C '' commit -m 'Add a'","workingDirectory":repo}),
             serde_json::json!({"__desktop":{"kind":"shell"},"rawInput":{"cmd":"git commit -m 'Add a'","workdir":repo}}),
@@ -516,6 +534,10 @@ mod tests {
             assert_eq!(resolved.reference, id, "{input}");
             assert_eq!((resolved.additions, resolved.deletions), (2, 0), "{input}");
             assert!(resolved.at > 0);
+            // The same checkout seen from a session it is not inside stays unread.
+            let unread = resolve(&commits[0], 3, &outside, 0);
+            assert_eq!(unread.reference, commits[0].reference, "{input}");
+            assert_eq!((unread.additions, unread.deletions), (0, 0), "{input}");
         }
     }
 

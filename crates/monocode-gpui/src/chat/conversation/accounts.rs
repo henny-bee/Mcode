@@ -331,6 +331,14 @@ impl Conversation {
         .detach();
         cx.notify();
     }
+    /// Whether this chat's named account has been signed out since it was
+    /// picked. The default account is always available.
+    pub(super) fn account_signed_out(&self, cx: &gpui::App) -> bool {
+        let kind = Kind::from_id(&self.summary.provider);
+        self.settings.account.id != monocode_core::session::profile::DEFAULT
+            && crate::accounts::get(cx)
+                .is_some_and(|center| !center.read(cx).book.exists(kind, &self.settings.account.id))
+    }
     pub(crate) fn account_unavailable(&mut self, cx: &mut Context<Self>) {
         self.stop_if_busy(cx);
         self.follow_ups.state.paused = true;

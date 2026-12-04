@@ -116,6 +116,44 @@ impl Shell {
             }
         });
     }
+    /// Whether closing this window stops an agent: a running session no other
+    /// window holds, or a working Mono of the services window.
+    pub(crate) fn runs_work_alone(&self, cx: &Context<Self>) -> bool {
+        let others = others(cx.entity_id(), &self.store, cx);
+        self.sessions.iter().any(|(id, view)| {
+            view.read(cx).busy
+                && !others
+                    .iter()
+                    .any(|other| other.read(cx).sessions.contains_key(id))
+        }) || self
+            .monos
+            .as_ref()
+            .is_some_and(|monos| monos.read(cx).busy(cx))
+    }
+    /// Whether another window shows this session in a tab.
+    pub(crate) fn open_in_other_window(&self, id: i64, cx: &Context<Self>) -> bool {
+        others(cx.entity_id(), &self.store, cx)
+            .iter()
+            .any(|other| other.read(cx).workspace.tab_of(id).is_some())
+    }
+    /// Drop a session deleted here from the other windows, so none of them
+    /// reopens it or writes to its deleted rows.
+    pub(crate) fn share_deletion(&self, id: i64, cx: &mut Context<Self>) {
+        let others = others(cx.entity_id(), &self.store, cx);
+        if others.is_empty() {
+            return;
+        }
+        // After this update: forgetting may look back at this window.
+        cx.defer(move |cx| {
+            for other in others {
+                other.update(cx, |other, cx| {
+                    other.forget_session(id, false, cx);
+                    other.invalidate_chrome(cx);
+                    cx.notify();
+                });
+            }
+        });
+    }
     /// Of the windows holding a session, the one used last acts on what the
     /// session asks for, so a click acts once and in the window it came from.
     pub(crate) fn acts_for(&self, id: i64, cx: &Context<Self>) -> bool {
@@ -337,5 +375,70 @@ mod tests {
             })
             .unwrap();
         assert!(view.read_with(cx, |view, _| view.summary.id == a));
+    }
+
+    #[gpui::test]
+    fn closing_asks_only_while_no_other_window_holds_a_running_agent(cx: &mut TestAppContext) {
+        let (first, a, _) = crate::app::shell::tests::window(cx);
+        let store = first
+            .update(cx, |shell, _, cx| {
+                assert!(!shell.runs_work_alone(cx));
+                shell.sessions[&a].update(cx, |v, _| v.busy = true);
+                assert!(shell.runs_work_alone(cx));
+                shell.store.clone()
+            })
+            .unwrap();
+        let summaries = locked(&store).unwrap().sessions().unwrap();
+        let second = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|cx| Shell::new(store, summaries, "/work/monocode".into(), None, cx))
+            })
+            .unwrap()
+        });
+        second
+            .update(cx, |shell, _, cx| {
+                shell.ensure_session(a, cx).unwrap();
+            })
+            .unwrap();
+        first
+            .update(cx, |shell, _, cx| {
+                assert!(!shell.runs_work_alone(cx), "the other window keeps it");
+                shell.sessions[&a].update(cx, |v, _| v.busy = false);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_session_deleted_in_one_window_leaves_the_others(cx: &mut TestAppContext) {
+        let (first, a, b) = crate::app::shell::tests::window(cx);
+        let store = first.update(cx, |shell, _, _| shell.store.clone()).unwrap();
+        let summaries = locked(&store).unwrap().sessions().unwrap();
+        let second = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|cx| Shell::new(store, summaries, "/work/monocode".into(), None, cx))
+            })
+            .unwrap()
+        });
+        second
+            .update(cx, |shell, window, cx| {
+                shell.ensure_session(a, cx).unwrap();
+                shell.open(b, window, cx);
+            })
+            .unwrap();
+        first
+            .update(cx, |shell, window, cx| {
+                shell.delete_session(b, window, cx);
+                assert!(shell.error.is_some(), "a tab elsewhere keeps it");
+                shell.delete_session(a, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        second
+            .update(cx, |shell, _, _| {
+                assert!(!shell.session_summaries.contains_key(&a));
+                assert!(!shell.sessions.contains_key(&a));
+                assert!(shell.session_summaries.contains_key(&b));
+            })
+            .unwrap();
     }
 }

@@ -330,19 +330,6 @@ pub(super) fn literal_diff_path(path: &str) -> String {
     }
 }
 
-pub(super) fn normalize_diff_path(path: &str) -> String {
-    let path = path.trim();
-    if path.is_empty() {
-        return String::new();
-    }
-    let path = if let Some((_, new)) = path.split_once(" => ") {
-        new.trim_end_matches('}')
-    } else {
-        path
-    };
-    path_to_js(Path::new(path))
-}
-
 /// Untracked files, without ignored ones.
 pub(super) const UNTRACKED: &[&str] = &["ls-files", "-o", "--exclude-standard", "-z", "--", "."];
 

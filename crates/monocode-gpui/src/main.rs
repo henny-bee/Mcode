@@ -228,9 +228,7 @@ fn main() {
     }
     // Launched again: the running app opens another window onto the same
     // live sessions instead of this process starting a second copy of them.
-    #[cfg(unix)]
     let socket = database.with_file_name("monocode-native.sock");
-    #[cfg(unix)]
     if !check_data
         && !(fixture || chat_fixture || visual_fixture)
         && app::instance::hand_off(&socket)
@@ -395,7 +393,6 @@ fn main() {
             let decorations = workspace
                 .preferences
                 .wayland_decorations(cx.compositor_name());
-            #[cfg(unix)]
             let windows_db = db.clone();
             open_shell_window(bounds, decorations, cx, |window, cx| {
                 // Install the menu one frame later, after the first frame presents.
@@ -429,7 +426,6 @@ fn main() {
                 })
             })
             .expect("open GPUI window");
-            #[cfg(unix)]
             if let Some(requests) = app::instance::listen(&socket) {
                 cx.spawn(async move |cx| {
                     while requests.recv().await.is_ok() {
@@ -445,7 +441,6 @@ fn main() {
 
 /// Another window onto the running app, starting from the saved workspace. It
 /// shows the same live sessions as the others.
-#[cfg(unix)]
 fn open_another_window(db: Arc<Mutex<Store>>, cx: &mut App) {
     let (sessions, saved) = match db.lock() {
         Ok(store) => (
@@ -458,7 +453,8 @@ fn open_another_window(db: Arc<Mutex<Store>>, cx: &mut App) {
         .iter()
         .map(|s| (s.id, s.cwd.clone()))
         .collect::<Vec<_>>();
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let home = monocode_core::session::profile::home()
+        .map_or_else(|| "/".into(), |home| home.to_string_lossy().into_owned());
     let workspace = app::workspace::Workspace::restore(saved.as_deref(), &metadata, &home);
     let bounds = workspace.window.bounds(cx);
     let decorations = workspace

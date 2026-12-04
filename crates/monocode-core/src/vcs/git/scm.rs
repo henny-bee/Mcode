@@ -9,7 +9,7 @@ mod review;
 mod sync;
 pub(crate) mod text;
 use diff_index::{
-    add_name_status, add_numstat_map, diff_index_with, diff_stats_for, normalize_diff_path,
+    add_name_status, add_numstat_map, diff_index_with, diff_stats_for, literal_diff_path,
     parse_shortstat, FileAcc,
 };
 use github::{gh_run, github_repo_for, pr_status_for};
@@ -265,20 +265,12 @@ pub fn unstage_all(cwd: &Path) -> Result<(), String> {
     git_checked(&expand_home(cwd), &["restore", "--staged", "--", "."])
 }
 
-/// Discard every unstaged change (restore tracked files; delete untracked).
-pub fn discard_all(cwd: &Path) -> Result<(), String> {
-    if remote_workspace::is_remote(cwd) {
-        return remote_workspace::command("git_discard_all", json!({"cwd":cwd}));
-    }
-    let root = expand_home(cwd);
-    let files: Vec<String> = diff_index_with(&root, true)
-        .files
-        .into_iter()
-        .filter(|file| file.unstaged)
-        .map(|file| file.relative)
-        .collect();
-    for relative in files {
-        discard_file_for(&root, &relative)?;
+/// Discard the unstaged changes in `relatives` (restore tracked files; delete
+/// untracked). Only the files the user confirmed: listing them again here
+/// would also delete files created since.
+pub fn discard_all(cwd: &Path, relatives: &[String]) -> Result<(), String> {
+    for relative in relatives {
+        discard_file(cwd, relative)?;
     }
     Ok(())
 }
@@ -482,15 +474,39 @@ pub fn pr_create(
 fn discard_file_for(root: &Path, relative: &str) -> Result<(), String> {
     let relative = resolve_repo_path(root, relative)?;
     let abs = root.join(&relative);
-    if git_checked(root, &["ls-files", "--error-unmatch", "--", &relative]).is_err() {
+    // Literal pathspecs: as a pattern, `[ab].txt` would also match `b.txt`
+    // and `:(top)` the whole worktree.
+    let tracked = git_checked(
+        root,
+        &[
+            "--literal-pathspecs",
+            "ls-files",
+            "--error-unmatch",
+            "--",
+            &relative,
+        ],
+    );
+    if tracked.is_err() {
         if abs.is_file() {
             std::fs::remove_file(&abs).map_err(|e| e.to_string())?;
         } else if abs.exists() {
-            git_checked(root, &["clean", "-fd", "--", &relative])?;
+            git_checked(
+                root,
+                &["--literal-pathspecs", "clean", "-fd", "--", &relative],
+            )?;
         }
         return Ok(());
     }
-    git_checked(root, &["restore", "--worktree", "--", &relative])
+    git_checked(
+        root,
+        &[
+            "--literal-pathspecs",
+            "restore",
+            "--worktree",
+            "--",
+            &relative,
+        ],
+    )
 }
 
 fn commit_args(root: &Path, message: &str, extra: &[&str]) -> Result<(), String> {

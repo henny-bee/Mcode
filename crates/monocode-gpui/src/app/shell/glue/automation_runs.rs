@@ -495,7 +495,8 @@ impl Shell {
                             this.persist_automation_folder(&due.automation.cwd, cx);
                         }
                         // Background runs append a tab without changing the focused project.
-                        if !this.workspace.tabs.contains(&id) {
+                        // A session shown in a split already has a tab.
+                        if this.workspace.tab_of(id).is_none() {
                             this.workspace.tabs.push(id);
                             this.workspace.title_order.push(TitleTab::Session(id));
                         }
@@ -569,6 +570,20 @@ impl Shell {
             (!ok && !cancelled).then_some(message),
             cx,
         );
+    }
+
+    /// Ends a deleted session's run as cancelled. The session can no longer
+    /// report an outcome, so the run would show as running until restart.
+    pub(crate) fn cancel_automation_session(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some(run) = self.automation_state.running.remove(&id) {
+            self.update_automation_run(
+                run.run_id,
+                "cancelled",
+                None,
+                Some("The session was deleted before the run finished.".into()),
+                cx,
+            );
+        }
     }
 
     fn update_automation_run(
@@ -649,4 +664,44 @@ fn automation_work_item(
     monocode_core::session::groups::parse_github_work_item(&format!(
         "https://github.com/{repo}/{kind}/{number}"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn deleting_a_session_cancels_its_running_automation_run(cx: &mut gpui::TestAppContext) {
+        let (window, a, _) = crate::app::shell::tests::window(cx);
+        let mut service = Service::open(std::path::Path::new(":memory:")).unwrap();
+        let mut draft = automations::model::AutomationUpsert::new(
+            "/work/another-project".into(),
+            "codex".into(),
+            "model".into(),
+        );
+        draft.name = "Review".into();
+        draft.prompt = "Review the change.".into();
+        let automation = service.upsert(draft).unwrap();
+        let run = service.run_now(&automation.id, now()).unwrap();
+        let service = Arc::new(Mutex::new(service));
+        window
+            .update(cx, |shell, window, cx| {
+                shell.automation_state.service = Some(service.clone());
+                // A run still submitting ignores session changes, so only the
+                // delete can settle it.
+                shell.automation_state.running.insert(
+                    a,
+                    Running {
+                        run_id: run.id.clone(),
+                        submitting: true,
+                        generation_before: 0,
+                    },
+                );
+                shell.delete_session(a, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let runs = service.lock().unwrap().runs(&automation.id).unwrap();
+        assert_eq!(runs[0].status, "cancelled");
+    }
 }

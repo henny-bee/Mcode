@@ -56,10 +56,20 @@ pub fn optional_text(input: &Value, key: &str, max: usize) -> Result<Option<Stri
 }
 pub fn prompt(input: &Value) -> Result<String, String> {
     let prompt = text(input, "prompt", 240_000)?;
-    if crate::session::composer::consume_command(&prompt, "operator").is_some() {
-        return Err("App calls cannot enable /operator in another session".into());
-    }
+    reject_access_commands(&prompt)?;
     Ok(prompt)
+}
+/// Refuses a prompt that another session would read as an Operator grant.
+pub fn reject_access_commands(prompt: &str) -> Result<(), String> {
+    // A saved user message that starts with /mono or /monocode also turns
+    // Operator access on when its session loads.
+    if ["operator", "mono", "monocode"]
+        .into_iter()
+        .any(|command| crate::session::composer::consume_command(prompt, command).is_some())
+    {
+        return Err("App calls cannot enable Operator access in another session".into());
+    }
+    Ok(())
 }
 pub fn fingerprint(action: &str, input: &Value) -> String {
     crate::mono::files::content_hash(&format!("{action}:{input}"))
@@ -241,8 +251,10 @@ pub fn launch_settings(
         }
         settings.model_settings.extend(values);
     }
+    // `settings` arrive as the caller's own, so its access is the ceiling: a
+    // thread may start a session with less access than it has, never more.
     if let Some(mode) = input["runtimeMode"].as_str() {
-        settings.access = AccessMode::from_id(mode);
+        settings.access = AccessMode::from_id(mode).min(settings.access);
     }
     let workspace = input["workspaceMode"].as_str().unwrap_or("current");
     if input.get("worktreeBase").is_some() && workspace != "worktree" {

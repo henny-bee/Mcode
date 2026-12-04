@@ -206,6 +206,23 @@ fn send_paints_before_storage_and_keeps_one_message_after_startup_failure(cx: &m
 }
 
 #[gpui::test]
+fn send_during_an_account_switch_keeps_the_message(cx: &mut TestAppContext) {
+    let window = conversation(cx);
+    window
+        .update(cx, |view, _, cx| {
+            view.account_switching = true;
+            view.input
+                .update(cx, |input, cx| input.set_text("Keep me".into(), cx));
+            view.send(cx);
+            assert!(!view.busy);
+            assert_eq!(view.input.read(cx).content, "Keep me");
+            assert!(view.transcript.read(cx).source_rows().is_empty());
+            assert!(view.status.contains("account switch"));
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn worktree_setup_shows_the_prompt_immediately_and_preserves_it_on_failure(
     cx: &mut TestAppContext,
 ) {

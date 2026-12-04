@@ -33,6 +33,15 @@ fn heartbeat_runs_keep_the_monos_selected_permissions(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_run_for_a_deleted_mono_leaves_the_scheduler_free(cx: &mut TestAppContext) {
+    let s = setup(cx);
+    s.manager.update(cx, |m, cx| {
+        m.start_heartbeat("deleted-mono", "Check for follow-ups".into(), cx);
+        assert_eq!(m.active_run, None);
+    });
+}
+
+#[gpui::test]
 fn settings_match_react_dialog_and_left_navigation_geometry(cx: &mut TestAppContext) {
     let s = setup(cx);
     cx.update(|cx| cx.set_reduce_motion(true));

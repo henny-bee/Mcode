@@ -66,6 +66,11 @@ impl Shell {
         if !center.read(cx).book.exists(kind, id) {
             return;
         }
+        // Every window hears the switch, but only one may answer it, or a
+        // running session gets a new session per window.
+        if session.is_some_and(|session| !self.acts_for(session, cx)) {
+            return;
+        }
         let profile = center.read(cx).profile(id);
         let view = session
             .and_then(|id| self.sessions.get(&id).cloned())
@@ -326,6 +331,57 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         account_switch(cx, false, false, false);
+    }
+
+    #[gpui::test]
+    fn a_running_session_switches_account_once_across_windows(cx: &mut gpui::TestAppContext) {
+        let (first, _, id) = crate::app::shell::tests::window(cx);
+        let store = first.update(cx, |shell, _, _| shell.store.clone()).unwrap();
+        let summaries = locked(&store).unwrap().sessions().unwrap();
+        let before = summaries.len();
+        let second = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|cx| Shell::new(store.clone(), summaries, "/work/monocode".into(), None, cx))
+            })
+            .unwrap()
+        });
+        second
+            .update(cx, |shell, _, cx| {
+                shell.ensure_session(id, cx).unwrap();
+            })
+            .unwrap();
+        first
+            .update(cx, |shell, _, cx| {
+                let center = crate::accounts::get(cx).unwrap();
+                let account = center.update(cx, |center, _| {
+                    center.book.add(Kind::Claude, "Work").unwrap()
+                });
+                locked(&shell.store)
+                    .unwrap()
+                    .save_provider_accounts(&center.read(cx).book)
+                    .unwrap();
+                shell.sessions[&id].update(cx, |v, _| v.busy = true);
+                center.update(cx, |center, cx| {
+                    center.choose(
+                        Kind::Claude,
+                        account.id,
+                        "/work/monocode".into(),
+                        Some(id),
+                        cx,
+                    )
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            locked(&store).unwrap().sessions().unwrap().len(),
+            before + 1
+        );
+        first
+            .update(cx, |shell, _, cx| {
+                shell.sessions[&id].update(cx, |v, _| v.busy = false)
+            })
+            .unwrap();
     }
 
     #[gpui::test]

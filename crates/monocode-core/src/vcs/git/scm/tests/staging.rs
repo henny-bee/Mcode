@@ -153,7 +153,15 @@ fn discard_all_restores_unstaged_and_keeps_staged() {
     stage_file(dir, "b.txt").unwrap();
     std::fs::write(dir.join("b.txt"), "three\n").unwrap();
     std::fs::write(dir.join("new.txt"), "hello\n").unwrap();
-    discard_all(dir).unwrap();
+    let confirmed: Vec<String> = index(dir)
+        .files
+        .into_iter()
+        .filter(|file| file.unstaged)
+        .map(|file| file.relative)
+        .collect();
+    // Created after the dialog counted the files, so it is kept.
+    std::fs::write(dir.join("later.txt"), "keep\n").unwrap();
+    discard_all(dir, &confirmed).unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.join("a.txt")).unwrap(),
         "alpha\n"
@@ -162,7 +170,13 @@ fn discard_all_restores_unstaged_and_keeps_staged() {
     assert!(!dir.join("new.txt").exists());
     let b = file(dir, "b.txt");
     assert!(b.staged && !b.unstaged);
-    assert!(index(dir).files.iter().all(|file| !file.unstaged));
+    let unstaged: Vec<_> = index(dir)
+        .files
+        .into_iter()
+        .filter(|file| file.unstaged)
+        .map(|file| file.relative)
+        .collect();
+    assert_eq!(unstaged, ["later.txt"]);
 }
 
 #[test]
@@ -180,6 +194,24 @@ fn discard_keeps_staged_hunks() {
     );
     let a = file(dir, "a.txt");
     assert!(a.staged && !a.unstaged);
+}
+
+#[test]
+fn discard_treats_the_name_as_a_literal_path() {
+    let dir = tmp();
+    let dir = dir.path();
+    assert!(init_git_commit(
+        dir,
+        &[("[ab].txt", "one\n"), ("b.txt", "one\n")]
+    ));
+    std::fs::write(dir.join("[ab].txt"), "two\n").unwrap();
+    std::fs::write(dir.join("b.txt"), "two\n").unwrap();
+    discard_file(dir, "[ab].txt").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("[ab].txt")).unwrap(),
+        "one\n"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "two\n");
 }
 
 #[test]

@@ -132,41 +132,29 @@ fn parse_https_url(raw: &str) -> Result<MediaUrl, String> {
     if raw.is_empty() || raw.len() > MAX_URL_BYTES {
         return Err("Media URL is invalid".into());
     }
-    let rest = raw
-        .strip_prefix("https://")
-        .ok_or_else(|| "Only HTTPS media URLs are allowed".to_string())?;
-    if rest.is_empty() || rest.starts_with('/') {
-        return Err("Media URL is invalid".into());
+    // The HTTP client parses the URL with this same crate, so the host and
+    // path checked here are the ones the request goes to. Parsing also
+    // resolves `..` segments, encoded or not.
+    let mut url = url::Url::parse(raw).map_err(|_| "Media URL is invalid".to_string())?;
+    if url.scheme() != "https" {
+        return Err("Only HTTPS media URLs are allowed".into());
     }
-    let (authority, path_query) = match rest.find('/') {
-        Some(index) => (&rest[..index], &rest[index..]),
-        None => (rest, "/"),
+    let Some(url::Host::Domain(host)) = url.host() else {
+        return Err("Media URL is invalid".into());
     };
-    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+    let host = host.trim_end_matches('.').to_owned();
+    if host.is_empty()
+        || host == "localhost"
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return Err("Media URL is invalid".into());
     }
-    if authority.starts_with('[') {
-        return Err("Media URL is invalid".into());
-    }
-    let host = authority
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
-    if host.is_empty() || host == "localhost" || host.parse::<std::net::IpAddr>().is_ok() {
-        return Err("Media URL is invalid".into());
-    }
-    let without_hash = path_query.split('#').next().unwrap_or(path_query);
-    let path = without_hash.split('?').next().unwrap_or(without_hash);
-    if path_has_dotdot(path) {
-        return Err("Media URL is invalid".into());
-    }
-    let url = raw.split('#').next().unwrap_or(raw).to_string();
+    url.set_fragment(None);
     Ok(MediaUrl {
         host,
-        path: path.to_string(),
-        url,
+        path: url.path().to_owned(),
+        url: url.into(),
     })
 }
 
@@ -243,13 +231,6 @@ fn is_redirect(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
 
-fn path_has_dotdot(path: &str) -> bool {
-    path.split('/').any(|segment| {
-        let lower = segment.to_ascii_lowercase();
-        lower == ".." || lower == "%2e%2e" || lower == "%2e." || lower == ".%2e"
-    })
-}
-
 fn github_auth_token() -> Option<String> {
     let home = crate::session::profile::home()?;
     super::run_gh(&home, &["auth", "token"], false).ok()
@@ -309,6 +290,21 @@ mod tests {
         )
         .is_err());
         assert!(parse_allowed_media_url("https://127.0.0.1/shot.png").is_err());
+    }
+
+    #[test]
+    fn the_host_checked_is_the_host_requested() {
+        for url in [
+            "https://attacker.example?.githubusercontent.com/a.png",
+            "https://attacker.example#.githubusercontent.com/a.png",
+            "https://attacker.example\\.githubusercontent.com/a.png",
+            "https://objects.githubusercontent.com@attacker.example/a.png",
+            "https://attacker.example@objects.githubusercontent.com/a.png",
+        ] {
+            assert!(parse_allowed_media_url(url).is_err(), "{url}");
+        }
+        let url = parse_allowed_media_url("https://objects.githubusercontent.com/a.png#x").unwrap();
+        assert_eq!(url.url, "https://objects.githubusercontent.com/a.png");
     }
 
     #[test]

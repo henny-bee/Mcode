@@ -68,6 +68,36 @@ fn operator_launch_applies_validated_overrides_without_transferring_app_access()
 }
 
 #[test]
+fn launched_sessions_never_get_more_access_than_their_caller() {
+    for (caller, requested, granted) in [
+        (
+            AccessMode::Supervised,
+            "full-access",
+            AccessMode::Supervised,
+        ),
+        (AccessMode::ReadOnly, "auto", AccessMode::ReadOnly),
+        (
+            AccessMode::Auto,
+            "auto-accept-edits",
+            AccessMode::AutoAcceptEdits,
+        ),
+        (
+            AccessMode::FullAccess,
+            "full-access",
+            AccessMode::FullAccess,
+        ),
+    ] {
+        let caller = Settings {
+            access: caller,
+            ..Default::default()
+        };
+        let input = json!({ "runtimeMode": requested });
+        let settings = launch_settings(&input, "codex", caller, Kind::Codex, &[]).unwrap();
+        assert_eq!(settings.access, granted, "{requested}");
+    }
+}
+
+#[test]
 fn operator_thread_access_survives_reopen_without_enabling_other_sessions() {
     let dir = tempfile::tempdir().unwrap();
     for shared in [false, true] {
@@ -130,7 +160,10 @@ fn operator_rejects_unknown_fields_and_mono_only_capabilities() {
             "{action}: {input}"
         );
     }
-    assert!(prompt(&json!({"prompt":"/operator do something"})).is_err());
+    for command in ["/operator", "/mono", " /MONOCODE"] {
+        assert!(prompt(&json!({ "prompt": format!("{command} do something") })).is_err());
+    }
+    assert!(prompt(&json!({"prompt":"/monorepo layout"})).is_ok());
     assert!(validate_operator("sessions.archive", &json!({"sessionId":"desktop-uuid"})).is_ok());
     assert!(validate_operator(
         "sessions.start",

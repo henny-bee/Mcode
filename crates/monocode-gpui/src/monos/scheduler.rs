@@ -598,10 +598,12 @@ impl Monos {
         triage: bool,
         cx: &mut Context<Self>,
     ) {
-        self.active_run = Some(-1);
+        // A Mono deleted after its habit was claimed must not leave the
+        // scheduler marked busy, or no habit or heartbeat runs again.
         let Some(mono) = self.roster.get(id).cloned() else {
             return;
         };
+        self.active_run = Some(-1);
         self.ensure_chat(id, cx);
         let mut inherited = self
             .chats

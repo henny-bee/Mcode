@@ -179,6 +179,9 @@ impl Render for Shell {
                         if shell.unsaved_files(cx) {
                             shell.request_quit(window, cx);
                             false
+                        } else if shell.runs_work_alone(cx) {
+                            shell.request_close(window, cx);
+                            false
                         } else {
                             true
                         }
