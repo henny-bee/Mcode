@@ -498,7 +498,10 @@ impl Explorer {
         }
     }
     fn sync_project(&mut self, cx: &mut Context<Self>) -> bool {
-        let root = self.git.read(cx).root.clone();
+        let typed = self.git.read(cx).root.clone();
+        // `list_dir` names entries with `/`. A `\` root on Windows is never
+        // their parent, so its first-level folders would never be read again.
+        let root = files::slash(&typed);
         if root == self.cwd {
             return false;
         }
@@ -513,7 +516,7 @@ impl Explorer {
         }
         self.cwd = root.clone();
         self.folder_input
-            .update(cx, |input, cx| input.set_text(root.clone(), cx));
+            .update(cx, |input, cx| input.set_text(typed, cx));
         if let Some(search) = &self.search {
             search.update(cx, |search, cx| search.set_root(root.clone(), cx));
         }
