@@ -222,8 +222,13 @@ impl Shell {
             || mode.is_some()
             || self.automation_state.session_automations.contains_key(&id);
         let session = self.session_metadata(id, cx);
+        // The project tree marks every session on screen: each pane of the shown tab.
+        let open = self.workspace.active == Some(id)
+            || (self.workspace.classic_layout
+                && self.workspace.active_tab().is_some()
+                && self.workspace.tab_of(id) == self.workspace.active_tab());
         let active = self.selected_sessions.contains(&id)
-            || (self.workspace.active == Some(id)
+            || (open
                 && !self.mono_active(cx)
                 && !self.app_view_open());
         let anchor = self

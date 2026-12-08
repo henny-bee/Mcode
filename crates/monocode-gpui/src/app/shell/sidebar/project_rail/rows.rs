@@ -367,8 +367,8 @@ impl Shell {
             .text_size(px(14.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(content(1.))
+            // Only open sessions are filled; the shown project is just brighter.
             .opacity(if selected { 1. } else { 0.65 })
-            .when(selected, |d| d.bg(content(0.1)))
             .hover(|s| s.bg(content(0.08)).opacity(1.))
             .child(
                 div()
