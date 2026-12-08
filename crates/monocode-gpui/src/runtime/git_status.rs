@@ -183,6 +183,11 @@ impl ProjectGit {
             let watch = cx
                 .background_executor()
                 .spawn(async move {
+                    // gpui's test scheduler panics when the watcher's own
+                    // thread wakes a task, so tests read on the timer.
+                    if cfg!(test) {
+                        return None;
+                    }
                     let mut roots = vec![project.clone()];
                     roots.extend(
                         scm::process::git_dirs(&project)
