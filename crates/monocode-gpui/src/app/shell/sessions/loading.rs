@@ -66,6 +66,24 @@ impl Shell {
                 });
             }
         }
+        // A chat no tab holds keeps nothing: it is unloaded at once instead of
+        // waiting for the budget below, then its whole view is dropped, as a
+        // chat not opened since launch has none.
+        let closed: Vec<i64> = self
+            .sessions
+            .keys()
+            .copied()
+            .filter(|id| !open.contains(id) && !shown.contains(id) && preview != Some(*id))
+            .collect();
+        for id in closed {
+            let Some(view) = self.sessions.get(&id).cloned() else {
+                continue;
+            };
+            view.update(cx, |chat, cx| chat.unload_history(cx));
+            if view.read(cx).releasable() {
+                self.sessions.remove(&id);
+            }
+        }
         let mut inactive: Vec<_> = self
             .sessions
             .values()
