@@ -70,11 +70,10 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "NSData", "NSRange", "NSArray", "NSSet", "NSError", "NSBundle"] }
 objc2-user-notifications = "0.3"
 
-# libmalloc keeps freed large spans dirty, glibc keeps them in one arena per
-# worker thread, and the Windows heap keeps freed segments committed, so
-# startup and image churn stayed resident. mimalloc 3 retains churn the same
-# way; the v2 feature pins 2.x.
-[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
+# libmalloc keeps freed large spans dirty, and glibc keeps them in one arena per
+# worker thread, so startup and image churn stayed resident. mimalloc 3 retains
+# churn the same way; the v2 feature pins 2.x.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
