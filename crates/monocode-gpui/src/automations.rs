@@ -155,6 +155,12 @@ impl Focusable for Automations {
     }
 }
 impl Automations {
+    /// Whether an automation is open in the editor, whose changes live only
+    /// in this view until saved.
+    pub(crate) fn editing(&self) -> bool {
+        self.editor.is_some()
+    }
+
     pub(crate) fn new(
         service: Arc<Mutex<Service>>,
         cwd: String,

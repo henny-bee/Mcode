@@ -155,6 +155,23 @@ impl Shell {
         {
             notes.update(cx, |notes, cx| notes.flush(cx));
         }
+        // Notes and Automations are rebuilt from the store when opened again.
+        // A note that failed to save, or an automation being edited, keeps
+        // its view. Inbox stays: the sidebar's unread dot reads it.
+        if self
+            .notes
+            .as_ref()
+            .is_some_and(|notes| notes.read(cx).saved())
+        {
+            self.notes = None;
+        }
+        if self
+            .automations
+            .as_ref()
+            .is_some_and(|view| !view.read(cx).editing())
+        {
+            self.automations = None;
+        }
         self.active_app_view = None;
         self.invalidate_chrome(cx);
     }
@@ -242,7 +259,8 @@ impl Shell {
         self.prepare_app_view(window, cx);
         if self.notes.is_none() {
             let view = cx.new(|cx| notes::Notes::new(self.store.clone(), cx));
-            self.app_view_events.push(cx.subscribe_in(
+            // Detached: the view is dropped when left, and these end with it.
+            cx.subscribe_in(
                 &view,
                 window,
                 |this, _, event: &notes::Event, window, cx| match event {
@@ -250,16 +268,17 @@ impl Shell {
                     notes::Event::OpenSource(id) => this.open(*id, window, cx),
                     notes::Event::AddToChat(note) => this.note_to_chat(note.clone(), window, cx),
                 },
-            ));
-            self.app_view_events
-                .push(cx.observe(&view, |this, notes, cx| {
-                    if let Some(count) = notes.read(cx).count()
-                        && this.note_count != Some(count)
-                    {
-                        this.note_count = Some(count);
-                        this.notify_sidebar(cx);
-                    }
-                }));
+            )
+            .detach();
+            cx.observe(&view, |this, notes, cx| {
+                if let Some(count) = notes.read(cx).count()
+                    && this.note_count != Some(count)
+                {
+                    this.note_count = Some(count);
+                    this.notify_sidebar(cx);
+                }
+            })
+            .detach();
             self.notes = Some(view);
         }
         if let Some(notes) = &self.notes {
@@ -342,7 +361,8 @@ impl Shell {
             let projects = self.workspace.projects.clone();
             let view = cx.new(|cx| automations::Automations::new(service, cwd, projects, cx));
             view.update(cx, |view, cx| view.set_database(self.store.clone(), cx));
-            self.app_view_events.push(cx.subscribe_in(
+            // Detached: the view is dropped when left, and this ends with it.
+            cx.subscribe_in(
                 &view,
                 window,
                 |this, _, event: &automations::Event, window, cx| match event {
@@ -359,7 +379,8 @@ impl Shell {
                         }
                     }
                 },
-            ));
+            )
+            .detach();
             self.automations = Some(view);
         }
         if let Some(view) = &self.automations {
