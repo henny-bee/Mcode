@@ -33,6 +33,19 @@ impl Shell {
     pub(crate) fn project_mark(&self, path: &str, side: f32) -> AnyElement {
         project_icon(&self.appearance(path), path, side)
     }
+    /// The project rail's icon for `path`: its logo, else its mascot badge.
+    pub(crate) fn project_rail_mark(&self, path: &str) -> AnyElement {
+        let appearance = self.appearance(path);
+        if appearance.logo.is_some() {
+            self.project_mark(path, 16.)
+        } else {
+            project_icon(
+                &appearance,
+                &crate::ui::project_badge::project_name(path),
+                12.,
+            )
+        }
+    }
     pub(crate) fn save_project_appearance(
         &mut self,
         path: String,

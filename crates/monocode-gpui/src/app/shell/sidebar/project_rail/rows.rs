@@ -340,13 +340,7 @@ impl Shell {
             .get(&path)
             .and_then(Option::as_ref)
             .cloned();
-        let appearance = self.appearance(&path);
-        let seed = crate::ui::project_badge::project_name(&path);
-        let mark = if appearance.logo.is_some() {
-            self.project_mark(&path, 16.)
-        } else {
-            crate::ui::project_badge::project_icon(&appearance, &seed, 12.)
-        };
+        let mark = self.project_rail_mark(&path);
         let button = div()
             .id(("rail-project-button", ix))
             .debug_selector(move || format!("rail-project-button-{ix}"))

@@ -88,8 +88,12 @@ impl Shell {
                         && (*view != glue::app_views::AppView::Notes
                             || self.workspace.preferences.notes)
                 }
+                // The Original layout shares one bar across projects and worktrees.
                 TitleTab::Session(tab) => {
-                    self.workspace.tabs.contains(tab) && self.tab_scope_pane(*tab, cx).is_some()
+                    self.workspace.tabs.contains(tab)
+                        && self
+                            .tab_pane(*tab, !self.workspace.classic_layout, cx)
+                            .is_some()
                 }
                 TitleTab::Mono {
                     id,
@@ -112,15 +116,21 @@ impl Shell {
 
     /// The pane `tab` opens on in the shown project and working copy: its
     /// focus when that is there (or a Mono, which works across projects),
-    /// else another of its panes there. A split holding sessions of two
-    /// projects is listed, and opens, under both.
+    /// else another of its panes there. Opening a split that holds the shown
+    /// project's chat beside another project's stays in the shown project.
     pub(crate) fn tab_scope_pane(&self, tab: i64, cx: &App) -> Option<i64> {
+        self.tab_pane(tab, true, cx)
+    }
+
+    /// [`Self::tab_scope_pane`], or with `scoped` off any chat of the tab.
+    fn tab_pane(&self, tab: i64, scoped: bool, cx: &App) -> Option<i64> {
         let in_scope = |id: &i64| {
             let session = self.workspace.session_for_pane(*id);
             !self.workspace.mono_panes.contains_key(id)
                 && self.session_summaries.contains_key(&session)
-                && self.session_metadata(session, cx).summary.cwd == self.workspace.project
-                && self.in_worktree_scope(*id, cx)
+                && (!scoped
+                    || (self.session_metadata(session, cx).summary.cwd == self.workspace.project
+                        && self.in_worktree_scope(*id, cx)))
         };
         let focus = self.workspace.tab_focus(tab);
         let leaves = self.workspace.layout(tab).leaf_ids();

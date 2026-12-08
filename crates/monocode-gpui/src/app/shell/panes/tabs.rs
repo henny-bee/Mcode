@@ -502,6 +502,24 @@ impl Shell {
                     .into_iter()
                     .filter(|pane| self.session_summaries.contains_key(pane))
                     .any(|pane| self.session_metadata(pane, cx).has_saved_draft());
+                // The Original layout's bar holds every project: mark each
+                // tab with the project of the chat it shows.
+                let project = (self.workspace.classic_layout
+                    && tab_width(&TitleTab::Session(id)) >= TAB_PROJECT_MIN_WIDTH)
+                    .then(|| self.workspace.session_for_pane(self.workspace.tab_focus(id)))
+                    .filter(|session| self.session_summaries.contains_key(session))
+                    .map(|session| {
+                        div()
+                            .debug_selector(move || format!("title-tab-project-{id}"))
+                            .size(px(16.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(self.project_rail_mark(
+                                &self.session_metadata(session, cx).summary.cwd,
+                            ))
+                    });
                 let tab = div()
                     .id(("tab", id as usize))
                     .debug_selector(move || format!("title-tab-{id}"))
@@ -551,6 +569,7 @@ impl Shell {
                                         .border_color(content(if active { 0.3 } else { 0.25 })),
                                 )
                             })
+                            .children(project)
                             .child(self.pane_tile_stack(&copy, leaving, shuffle))
                             .child(self.pane_headline(
                                 &copy,

@@ -521,3 +521,59 @@ fn a_split_holding_two_projects_shows_and_opens_under_both(cx: &mut TestAppConte
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn the_original_title_bar_lists_every_projects_tabs_with_their_icons(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (window, a, b) = crate::app::shell::tests::window(cx);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    visual.simulate_resize(size(px(1500.), px(900.)));
+    let other = "/work/another-project";
+    let (tab_a, tab_b) = window
+        .update(visual, |shell, window, cx| {
+            shell.sessions[&b].update(cx, |chat, _| chat.summary.has_messages = true);
+            let (tab_a, tab_b) = (
+                shell.workspace.tab_of(a).unwrap(),
+                shell.workspace.tab_of(b).unwrap(),
+            );
+            shell.open(a, window, cx);
+            shell.open(b, window, cx);
+            assert_eq!(
+                shell.visible_tabs(cx),
+                [TitleTab::Session(tab_b)],
+                "the new layout keeps per-project tabs"
+            );
+            shell.workspace.classic_layout = true;
+            shell.invalidate_chrome(cx);
+            (tab_a, tab_b)
+        })
+        .unwrap();
+    visual.run_until_parked();
+    window
+        .update(visual, |shell, _, cx| {
+            let tabs = shell.visible_tabs(cx);
+            assert!(tabs.contains(&TitleTab::Session(tab_a)));
+            assert!(tabs.contains(&TitleTab::Session(tab_b)));
+        })
+        .unwrap();
+    let icon = |cx: &mut VisualTestContext, tab: i64| {
+        cx.debug_bounds(Box::leak(
+            format!("title-tab-project-{tab}").into_boxed_str(),
+        ))
+    };
+    assert!(icon(visual, tab_a).is_some() && icon(visual, tab_b).is_some());
+
+    // The other project's tab opens it, and the rail follows.
+    let plate = visual
+        .debug_bounds(Box::leak(format!("title-tab-{tab_a}").into_boxed_str()))
+        .unwrap();
+    visual.simulate_click(plate.center(), Default::default());
+    visual.run_until_parked();
+    window
+        .update(visual, |shell, _, cx| {
+            assert_eq!(shell.workspace.active, Some(a));
+            assert_eq!(shell.workspace.project, other);
+            assert!(shell.visible_tabs(cx).contains(&TitleTab::Session(tab_b)));
+        })
+        .unwrap();
+}
