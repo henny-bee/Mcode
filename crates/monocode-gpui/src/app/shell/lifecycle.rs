@@ -858,12 +858,6 @@ impl Shell {
         for pane in self.workspace.prune_terminal_panes() {
             self.terminal_pane_views.remove(&pane);
         }
-        // Panels, Git readers and reviews of closed panes and tabs are rebuilt
-        // from the saved workspace if they open again.
-        let open: HashSet<i64> = self.workspace.open_sessions().into_iter().collect();
-        self.pane_panels.retain(|id, _| open.contains(id));
-        self.pane_gits.retain(|id, _| open.contains(id));
-        self.reviews.retain(|id, _| open.contains(id));
         if let Some(id) = self.workspace.active {
             self.refresh_session_mark(id, cx);
         }
