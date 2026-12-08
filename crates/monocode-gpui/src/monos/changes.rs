@@ -317,12 +317,24 @@ impl Monos {
         }
     }
 
+    /// Drops every project's Git reader, Changes view and review once the
+    /// Mono view closes; opening it again rebuilds the one it shows.
+    pub(super) fn drop_changes(&mut self, cx: &mut Context<Self>) {
+        self.pause_changes(cx);
+        self.project_changes.surfaces.clear();
+    }
+
     pub(super) fn ensure_changes(
         &mut self,
         mono: &Mono,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Another Mono's surfaces would stay paused, never shown again until
+        // that Mono opens, which rebuilds them.
+        self.project_changes
+            .surfaces
+            .retain(|(owner, _), _| *owner == mono.id);
         let projects = self.project_changes.projects(mono);
         let Some(root) = self.project_changes.selected_root(mono, &projects) else {
             self.pause_changes(cx);

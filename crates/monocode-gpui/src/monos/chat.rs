@@ -533,7 +533,7 @@ impl Monos {
 
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         self.save_open_file(cx);
-        self.pause_changes(cx);
+        self.drop_changes(cx);
         self.hide_html(cx);
         self.remember_panel_view();
         if self.active.take().is_some() {
