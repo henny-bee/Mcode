@@ -54,6 +54,20 @@ impl Conversation {
     pub(crate) fn history_weight(&self, cx: &gpui::App) -> usize {
         self.transcript.read(cx).history_weight()
     }
+    /// Frees the `@` file list of a hidden composer with nothing typed or
+    /// queued, since sending expands short mentions from that list.
+    pub(crate) fn release_completion_files(&mut self, cx: &mut Context<Self>) {
+        if self.busy
+            || !self.input.read(cx).content.is_empty()
+            || !self.follow_ups.state.messages.is_empty()
+            || self.follow_ups.state.draft.is_some()
+            || self.follow_ups.edit.is_some()
+        {
+            return;
+        }
+        self.completion
+            .update(cx, |completion, _| completion.release_files());
+    }
     /// Only a settled, saved conversation can lose its reconstructible payload.
     /// Keep drafts, queued messages and their edits in the live entity, and pin
     /// their history so row positions remain valid during background saves.
@@ -101,6 +115,11 @@ impl Conversation {
         self.history_unloaded = suspended;
         if suspended && self.is_remote() {
             self.release_remote_snapshot();
+        }
+        if suspended {
+            // Rebuilt from Claude's files when the session is shown again,
+            // along with the history; until then nothing reads it.
+            self.claude_activity = None;
         }
         suspended
     }
