@@ -708,8 +708,16 @@ impl Render for QuestionCard {
                         } else {
                             surface
                         };
+                        // No backdrop blur here: the faint tint alone would show
+                        // the transcript through the card, so it sits on the
+                        // pane's opaque fill, as popovers do.
                         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-                        let _ = blur;
+                        {
+                            let _ = blur;
+                            window.paint_quad(
+                                gpui::fill(bounds, floating_fill()).corner_radii(px(RADIUS - 1.)),
+                            );
+                        }
                         window.paint_quad(surface);
                     },
                 )
@@ -742,8 +750,9 @@ pub(crate) struct Overlay {
     leaving: Option<(Entity<QuestionCard>, Instant)>,
 }
 impl Overlay {
-    /// Lays `card` over `composer`, which keeps its height so the transcript
-    /// above does not move while the card is open.
+    /// Shows `card` in the composer's place. The card takes its own height,
+    /// so the transcript ends above it rather than under it; the composer
+    /// stays beneath, out of flow, keeping its state.
     pub(crate) fn wrap(
         &mut self,
         composer: AnyElement,
@@ -777,7 +786,9 @@ impl Overlay {
             self.leaving = None;
         }
         let covered = card.is_some();
-        let composer = div().child(composer);
+        let composer = div()
+            .when(covered, |d| d.absolute().left_0().right_0().bottom_0())
+            .child(composer);
         let composer = if self.flips == 0 {
             composer.into_any_element()
         } else {
@@ -812,12 +823,14 @@ impl Overlay {
                     .into_any_element()
             }))
             .children(card.map(|card| {
-                layer()
+                div()
+                    .relative()
+                    .w_full()
                     .child(card.clone())
                     .with_animation(
                         ("question-card-in", card.entity_id()),
                         Animation::new(FADE).with_easing(ease_out),
-                        |d, t| d.opacity(t).bottom(px(-8. * (1. - t))),
+                        |d, t| d.opacity(t).top(px(8. * (1. - t))),
                     )
                     .into_any_element()
             }))

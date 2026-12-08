@@ -161,3 +161,58 @@ fn an_image_alone_answers_and_goes_in_as_its_path(cx: &mut TestAppContext) {
         ])]
     );
 }
+
+/// A conversation's column in miniature: a transcript over the composer slot.
+struct Column {
+    overlay: Overlay,
+    card: Entity<QuestionCard>,
+    focus: FocusHandle,
+}
+impl Render for Column {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let composer = div().h(px(40.)).into_any_element();
+        let (card, focus) = (self.card.clone(), self.focus.clone());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().debug_selector(|| "transcript".into()))
+            .child(self.overlay.wrap(composer, Some(&card), &focus, window, cx))
+    }
+}
+#[gpui::test]
+fn an_open_card_ends_the_transcript_above_it(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let request = Question {
+        id: "r".into(),
+        title: "A question".into(),
+        auto_resolve_at: None,
+        items: vec![QuestionItem {
+            id: "one".into(),
+            prompt: "Choose one".into(),
+            multiple: false,
+            allow_custom: true,
+            options: vec![option("First"), option("Second")],
+        }],
+    };
+    let window = cx.update(|cx| {
+        cx.open_window(Default::default(), |_, cx| {
+            cx.new(|cx| Column {
+                overlay: Overlay::default(),
+                card: cx.new(|cx| QuestionCard::new(request, std::env::temp_dir(), cx)),
+                focus: cx.focus_handle(),
+            })
+        })
+        .unwrap()
+    });
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    visual.refresh().unwrap();
+    let transcript = visual.debug_bounds("transcript").unwrap();
+    let first = visual.debug_bounds("question-option-0-0").unwrap();
+    // The card is taller than the composer it replaces; none of it may sit
+    // over the transcript's last lines.
+    assert!(
+        transcript.bottom() <= first.top(),
+        "transcript {transcript:?} overlaps the card's option {first:?}"
+    );
+}
