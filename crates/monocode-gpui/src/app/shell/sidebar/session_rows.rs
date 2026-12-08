@@ -228,9 +228,7 @@ impl Shell {
                 && self.workspace.active_tab().is_some()
                 && self.workspace.tab_of(id) == self.workspace.active_tab());
         let active = self.selected_sessions.contains(&id)
-            || (open
-                && !self.mono_active(cx)
-                && !self.app_view_open());
+            || (open && !self.mono_active(cx) && !self.app_view_open());
         let anchor = self
             .session_row_bounds
             .get(&id)

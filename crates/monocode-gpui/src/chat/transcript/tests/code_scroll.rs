@@ -18,7 +18,10 @@ fn a_long_code_block_scrolls_sideways_as_one(cx: &mut TestAppContext) {
         .unwrap()
     });
     // 30 lines: one block drawn as two list rows (lines 0..24 and 24..30).
-    let code = format!("```text\n{}```\n", format!("{}\n", "wide ".repeat(60)).repeat(30));
+    let code = format!(
+        "```text\n{}```\n",
+        format!("{}\n", "wide ".repeat(60)).repeat(30)
+    );
     window
         .update(cx, |view, _, cx| {
             view.patch(

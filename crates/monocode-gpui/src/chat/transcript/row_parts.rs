@@ -203,22 +203,24 @@ impl TranscriptView {
                     .when(first && !fence.label.is_empty(), |d| {
                         d.border_t_1().border_color(content(0.1))
                     })
-                    .child(markdown::selection::code_lines_selected(
-                        &fence,
-                        lines.clone(),
-                        self.highlights.get(&key).and_then(|v| v.as_deref()),
-                        self.search_match.as_ref().map_or("", |(_, q)| q.as_str()),
-                        self.search_match
-                            .as_ref()
-                            .is_some_and(|(start, _)| *start == self.rows[ix].key.0),
-                        self.text_selection(
-                            self.rows[ix].key,
-                            self.messages[self.rows[ix].message].start,
-                            self.messages[self.rows[ix].message].role == "assistant",
-                            cx,
-                        ),
-                    )
-                    .debug_selector(move || format!("code-lines-{}", lines.start))),
+                    .child(
+                        markdown::selection::code_lines_selected(
+                            &fence,
+                            lines.clone(),
+                            self.highlights.get(&key).and_then(|v| v.as_deref()),
+                            self.search_match.as_ref().map_or("", |(_, q)| q.as_str()),
+                            self.search_match
+                                .as_ref()
+                                .is_some_and(|(start, _)| *start == self.rows[ix].key.0),
+                            self.text_selection(
+                                self.rows[ix].key,
+                                self.messages[self.rows[ix].message].start,
+                                self.messages[self.rows[ix].message].role == "assistant",
+                                cx,
+                            ),
+                        )
+                        .debug_selector(move || format!("code-lines-{}", lines.start)),
+                    ),
             )
             .into_any_element()
     }
