@@ -1,13 +1,13 @@
-//! Sidebar.tsx's original workspace sidebar: working copy, tabs, and search.
-//! Project navigation lives in ProjectRail, independently of these panes.
+//! Sidebar.tsx's original workspace sidebar: working copy and tool tabs.
+//! Project navigation and each project's sessions live in ProjectRail.
 use super::super::*;
 use crate::git::worktree_switcher::{Event, TabSession, WorktreeSwitcher};
 use crate::ui::panel::RightTab;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum ClassicSidebarTab {
+    /// A saved "sessions" tab opens here: sessions moved to the rail's tree.
     #[default]
-    Sessions,
     Files,
     Changes,
 }
@@ -15,7 +15,6 @@ pub(crate) enum ClassicSidebarTab {
 impl ClassicSidebarTab {
     pub(crate) fn id(self) -> &'static str {
         match self {
-            Self::Sessions => "sessions",
             Self::Files => "files",
             Self::Changes => "changes",
         }
@@ -23,23 +22,20 @@ impl ClassicSidebarTab {
 
     pub(crate) fn from_id(id: &str) -> Self {
         match id {
-            "files" => Self::Files,
             "changes" => Self::Changes,
-            _ => Self::Sessions,
+            _ => Self::Files,
         }
     }
 
-    pub(crate) fn tool_tab(self) -> Option<RightTab> {
+    pub(crate) fn tool_tab(self) -> RightTab {
         match self {
-            Self::Sessions => None,
-            Self::Files => Some(RightTab::Files),
-            Self::Changes => Some(RightTab::Changes),
+            Self::Files => RightTab::Files,
+            Self::Changes => RightTab::Changes,
         }
     }
 
     fn label(self) -> &'static str {
         match self {
-            Self::Sessions => "Sessions",
             Self::Files => "Explorer",
             Self::Changes => "Changes",
         }
@@ -47,21 +43,15 @@ impl ClassicSidebarTab {
 
     fn index(self) -> usize {
         match self {
-            Self::Sessions => 0,
-            Self::Files => 1,
-            Self::Changes => 2,
+            Self::Files => 0,
+            Self::Changes => 1,
         }
     }
 
-    fn normalize(order: &[String]) -> Vec<Self> {
-        let mut tabs = Vec::with_capacity(3);
-        for id in order
-            .iter()
-            .map(String::as_str)
-            .chain(["sessions", "files", "changes"])
-        {
+    pub(crate) fn normalize(order: &[String]) -> Vec<Self> {
+        let mut tabs = Vec::with_capacity(2);
+        for id in order.iter().map(String::as_str).chain(["files", "changes"]) {
             let tab = match id {
-                "sessions" => Self::Sessions,
                 "files" => Self::Files,
                 "changes" => Self::Changes,
                 _ => continue,
@@ -76,7 +66,7 @@ impl ClassicSidebarTab {
 
 #[derive(Default)]
 pub(crate) struct WorkspaceTabs {
-    bounds: [AnchorSlot; 3],
+    bounds: [AnchorSlot; 2],
     drag: Option<WorkspaceTabDrag>,
     shifts: HashMap<ClassicSidebarTab, TabShift>,
     skip_click: bool,
@@ -111,37 +101,6 @@ impl WorkspaceTabs {
             .get(&tab)
             .map_or(0., |shift| shift.at(std::time::Instant::now()).0)
     }
-}
-
-pub(crate) fn session_search(cx: &mut Context<Shell>) -> Entity<input::Input> {
-    cx.new(|cx| {
-        let mut input = input::Input::field(
-            "Search conversations",
-            "Search conversations...",
-            content(0.35),
-            cx,
-        );
-        input.set_font_size(12.);
-        input.set_line_height(20.);
-        input
-    })
-}
-
-pub(crate) fn bind_session_search(
-    search: &Entity<input::Input>,
-    cx: &mut Context<Shell>,
-) -> Subscription {
-    cx.subscribe(search, |this, input, _: &input::Changed, cx| {
-        let query = input.read(cx).content.trim().to_lowercase();
-        if this.query == query {
-            return;
-        }
-        this.query = query;
-        this.close_preview(cx);
-        this.selected_sessions.clear();
-        this.selection_anchor = None;
-        this.notify_sidebar(cx);
-    })
 }
 
 pub(crate) struct WorktreePicker {
@@ -268,7 +227,6 @@ impl gpui::RenderOnce for ChangeStats {
 
 impl Shell {
     pub(crate) fn classic_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.refresh_sidebar_structure(cx);
         if self
             .classic_worktree_picker
             .as_ref()
@@ -276,7 +234,6 @@ impl Shell {
         {
             self.classic_worktree_picker = None;
         }
-        let sessions = self.classic_sidebar_tab == ClassicSidebarTab::Sessions;
         let live_agents = if self.workspace.project_rail_open {
             None
         } else {
@@ -286,19 +243,6 @@ impl Shell {
             .id("monocode-sidebar")
             .debug_selector(|| "sidebar-content".into())
             .track_focus(&self.sidebar_focus)
-            .when(sessions, |d| {
-                d.key_context("SessionSidebar")
-                    .on_action(cx.listener(
-                        |this, _: &sessions::groups::RenameSidebarItem, window, cx| {
-                            this.rename_sidebar_item(window, cx)
-                        },
-                    ))
-                    .on_action(cx.listener(
-                        |this, _: &sessions::groups::DeleteSidebarSelection, window, cx| {
-                            this.delete_sidebar_selection(window, cx)
-                        },
-                    ))
-            })
             .w(px(self.workspace.sidebar_width))
             .flex_shrink_0()
             .h_full()
@@ -356,10 +300,6 @@ impl Shell {
             .when(self.workspace.project_rail_open, |d| {
                 d.child(self.classic_workspace_tabs(cx))
             })
-            .when(
-                sessions && !self.workspace.project.is_empty() && self.workspace.project != "~",
-                |d| d.child(self.classic_conversation_search(cx)),
-            )
             .child(
                 div().flex_1().min_h_0().overflow_hidden().child(
                     div()
@@ -368,11 +308,7 @@ impl Shell {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .child(if sessions {
-                            self.virtual_sidebar(cx)
-                        } else {
-                            self.classic_tool_pane(cx)
-                        }),
+                        .child(self.classic_tool_pane(cx)),
                 ),
             )
             .children(live_agents)
@@ -380,7 +316,6 @@ impl Shell {
                 d.child(self.app_update_footer(cx))
             })
             .children(self.classic_worktree_popover(cx))
-            .children(self.classic_session_preview(cx))
             .into_any()
     }
 
@@ -575,50 +510,6 @@ impl Shell {
                             )
                     }),
             )
-            .into_any()
-    }
-
-    fn classic_conversation_search(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("classic-conversation-search")
-            .debug_selector(|| "classic-conversation-search".into())
-            .h(px(36.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .border_b_1()
-            .border_color(content(0.07))
-            .child(
-                div()
-                    .relative()
-                    .h(px(28.))
-                    .flex_1()
-                    .min_w_0()
-                    .pl(px(28.))
-                    .pr_2()
-                    .flex()
-                    .items_center()
-                    .child(
-                        icon("search", 12.)
-                            .absolute()
-                            .left_2()
-                            .top_2()
-                            .text_color(content(0.5)),
-                    )
-                    .child(self.classic_session_search.clone())
-                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "escape" {
-                            if !this.classic_session_search.read(cx).content.is_empty() {
-                                this.classic_session_search
-                                    .update(cx, |input, cx| input.set_text(String::new(), cx));
-                            }
-                            cx.stop_propagation();
-                        }
-                    })),
-            )
-            .child(self.sidebar_filter_button(cx))
             .into_any()
     }
 
@@ -915,10 +806,8 @@ impl Shell {
         )
     }
 
-    fn classic_session_preview(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.classic_sidebar_tab != ClassicSidebarTab::Sessions {
-            return None;
-        }
+    /// The hover preview beside a session row of the rail's project tree.
+    pub(crate) fn session_preview_popover(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let preview = self.session_preview.as_ref()?;
         let id = preview.id;
         Some(

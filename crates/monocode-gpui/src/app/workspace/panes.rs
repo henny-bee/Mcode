@@ -21,20 +21,6 @@ impl Workspace {
         })
     }
 
-    /// The pane that scopes a tab to a project: its focus, unless that is a
-    /// Mono, which works across projects.
-    pub fn scope_pane(&self, tab: i64) -> i64 {
-        let focus = self.tab_focus(tab);
-        if !self.mono_panes.contains_key(&focus) {
-            return focus;
-        }
-        self.layout(tab)
-            .leaf_ids()
-            .into_iter()
-            .find(|id| !self.mono_panes.contains_key(id))
-            .unwrap_or(focus)
-    }
-
     /// Focus a session, opening it as its own tab unless a tab holds it.
     pub fn open(&mut self, id: i64) {
         match self.tab_of(id) {

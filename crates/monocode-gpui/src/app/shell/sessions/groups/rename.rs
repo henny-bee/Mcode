@@ -11,7 +11,7 @@ impl Shell {
         let text = match &target {
             RenameTarget::Session(id) => self.session_metadata(*id, cx).display_title(),
             RenameTarget::Folder(folder) => self
-                .project_groups()
+                .groups_of(&self.folder_project(folder))
                 .folder(folder)
                 .map(|f| f.name.clone())
                 .unwrap_or_default(),
@@ -84,7 +84,10 @@ impl Shell {
                     }
                 }
                 RenameTarget::Folder(folder) => {
-                    self.update_groups(cx, |groups| groups.rename_folder(&folder, &name))
+                    let project = self.folder_project(&folder);
+                    self.update_groups_in(project, cx, |groups| {
+                        groups.rename_folder(&folder, &name)
+                    })
                 }
             }
         }
@@ -104,7 +107,9 @@ impl Shell {
         let renaming = self.renaming.as_ref().filter(|r| r.target == *target)?;
         if self.workspace.classic_layout {
             let folder = match target {
-                RenameTarget::Folder(id) => self.project_groups().folder(id).cloned(),
+                RenameTarget::Folder(id) => {
+                    self.groups_of(&self.folder_project(id)).folder(id).cloned()
+                }
                 _ => None,
             };
             let mut outline = crate::ui::theme::accent_color();

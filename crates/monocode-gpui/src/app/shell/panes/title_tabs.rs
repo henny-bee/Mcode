@@ -89,17 +89,7 @@ impl Shell {
                             || self.workspace.preferences.notes)
                 }
                 TitleTab::Session(tab) => {
-                    self.workspace.tabs.contains(tab) && {
-                        let id = self.workspace.scope_pane(*tab);
-                        self.session_summaries
-                            .contains_key(&self.workspace.session_for_pane(id))
-                            && self
-                                .session_metadata(self.workspace.session_for_pane(id), cx)
-                                .summary
-                                .cwd
-                                == self.workspace.project
-                            && self.in_worktree_scope(id, cx)
-                    }
+                    self.workspace.tabs.contains(tab) && self.tab_scope_pane(*tab, cx).is_some()
                 }
                 TitleTab::Mono {
                     id,
@@ -118,6 +108,30 @@ impl Shell {
             })
             .cloned()
             .collect()
+    }
+
+    /// The pane `tab` opens on in the shown project and working copy: its
+    /// focus when that is there (or a Mono, which works across projects),
+    /// else another of its panes there. A split holding sessions of two
+    /// projects is listed, and opens, under both.
+    pub(crate) fn tab_scope_pane(&self, tab: i64, cx: &App) -> Option<i64> {
+        let in_scope = |id: &i64| {
+            let session = self.workspace.session_for_pane(*id);
+            !self.workspace.mono_panes.contains_key(id)
+                && self.session_summaries.contains_key(&session)
+                && self.session_metadata(session, cx).summary.cwd == self.workspace.project
+                && self.in_worktree_scope(*id, cx)
+        };
+        let focus = self.workspace.tab_focus(tab);
+        let leaves = self.workspace.layout(tab).leaf_ids();
+        let first = leaves.into_iter().find(in_scope)?;
+        Some(
+            if self.workspace.mono_panes.contains_key(&focus) || in_scope(&focus) {
+                focus
+            } else {
+                first
+            },
+        )
     }
 
     pub(crate) fn active_title_tab(&self, cx: &App) -> Option<TitleTab> {
@@ -194,7 +208,9 @@ impl Shell {
                 glue::app_views::AppView::Automations => self.open_automations(window, cx),
             },
             TitleTab::Session(id) => {
-                let focus = self.workspace.tab_focus(*id);
+                let focus = self
+                    .tab_scope_pane(*id, cx)
+                    .unwrap_or_else(|| self.workspace.tab_focus(*id));
                 let review_focused = self.tab_review_focused(*id, cx);
                 self.open(focus, window, cx);
                 if review_focused

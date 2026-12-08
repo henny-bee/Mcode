@@ -92,13 +92,7 @@ impl Shell {
                     format!("folder:{id}"),
                     folder.name.clone(),
                     "folder",
-                    folder
-                        .custom_color
-                        .as_deref()
-                        .and_then(|color| color.strip_prefix('#'))
-                        .and_then(|color| u32::from_str_radix(color, 16).ok())
-                        .map(|color| rgb(color).into())
-                        .or_else(|| folder.color_index.and_then(folder_color)),
+                    folder_tint(folder),
                     folder.collapsed,
                     sessions,
                 )
@@ -484,15 +478,7 @@ impl Shell {
     pub(super) fn classic_group_fill(&self, entry: &Entry) -> gpui::Hsla {
         let color = match entry {
             Entry::Reminders { .. } => Some(rgb(REMINDERS_COLOR).into()),
-            Entry::Folder { id, .. } => self.project_groups().folder(id).and_then(|folder| {
-                folder
-                    .custom_color
-                    .as_deref()
-                    .and_then(|color| color.strip_prefix('#'))
-                    .and_then(|color| u32::from_str_radix(color, 16).ok())
-                    .map(|color| rgb(color).into())
-                    .or_else(|| folder.color_index.and_then(folder_color))
-            }),
+            Entry::Folder { id, .. } => self.project_groups().folder(id).and_then(folder_tint),
             _ => None,
         };
         color

@@ -743,7 +743,7 @@ impl Render for Shell {
                 menu_popover(&open.menu, open.anchor.clone(), cx)
                     .when(
                         self.workspace.classic_layout && open.target == MenuTarget::SessionFilter,
-                        |p| p.align(Align::End).gap(2.),
+                        |p| p.align(Align::Start).gap(2.),
                     )
                     .when(point, |p| p.gap(0.))
                     .when(beside, |p| p.side(Side::Right))

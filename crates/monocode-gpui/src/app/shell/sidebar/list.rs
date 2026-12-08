@@ -86,7 +86,7 @@ impl SidebarList {
         self.visible_anchors.borrow_mut().push(anchor);
     }
 
-    fn clear_bounds(&self) {
+    pub(crate) fn clear_bounds(&self) {
         for anchor in self.visible_anchors.borrow_mut().drain(..) {
             anchor.set(None);
         }
@@ -831,7 +831,7 @@ impl Shell {
             .into_any()
     }
     /// The workspace shows an open session that has no messages yet.
-    fn active_session_is_blank(&self, cx: &App) -> bool {
+    pub(crate) fn active_session_is_blank(&self, cx: &App) -> bool {
         !self.app_view_open()
             && self.app_search.is_none()
             && !self.mono_active(cx)

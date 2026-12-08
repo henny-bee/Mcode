@@ -161,7 +161,7 @@ fn original_sidebar_geometry_matches_tauri_chrome(cx: &mut TestAppContext) {
         .update(visual, |shell, _, cx| {
             shell.workspace.classic_layout = true;
             shell.workspace.project_rail_open = true;
-            shell.classic_sidebar_tab = sidebar::classic::ClassicSidebarTab::Sessions;
+            shell.classic_sidebar_tab = sidebar::classic::ClassicSidebarTab::Files;
             shell.layout_changed(cx);
         })
         .unwrap();
@@ -171,7 +171,6 @@ fn original_sidebar_geometry_matches_tauri_chrome(cx: &mut TestAppContext) {
     let sidebar = visual.debug_bounds("sidebar-frame").unwrap();
     let header = visual.debug_bounds("classic-workspace-header").unwrap();
     let tabs = visual.debug_bounds("classic-workspace-tabs").unwrap();
-    let search = visual.debug_bounds("classic-conversation-search").unwrap();
     assert_eq!(projects.size.width, px(220.));
     assert_eq!(sidebar.size.width, px(260.));
     assert_eq!(projects.top(), px(0.));
@@ -181,11 +180,12 @@ fn original_sidebar_geometry_matches_tauri_chrome(cx: &mut TestAppContext) {
     assert_eq!(header.size.height, px(40.));
     assert_eq!(tabs.top(), header.bottom());
     assert_eq!(tabs.size.height, px(36.));
-    assert_eq!(search.top(), tabs.bottom());
-    assert_eq!(search.size.height, px(36.));
-    assert_eq!(
-        visual.debug_bounds("sidebar-sessions").unwrap().top(),
-        search.bottom()
+    // Sessions live in the rail's project tree, not in this panel.
+    assert!(visual.debug_bounds("classic-conversation-search").is_none());
+    assert!(
+        visual
+            .debug_bounds("classic-workspace-tab-sessions")
+            .is_none()
     );
     let main = visual.debug_bounds("main-pane-frame").unwrap();
     assert_eq!(main.left(), projects.right());
@@ -272,15 +272,6 @@ fn original_sidebar_tools_replace_sessions_in_the_left_column(cx: &mut TestAppCo
             })
             .unwrap();
     }
-    let sessions = visual
-        .debug_bounds("classic-workspace-tab-sessions")
-        .unwrap();
-    visual.simulate_click(sessions.center(), Default::default());
-    visual.run_until_parked();
-    assert!(visual.debug_bounds("classic-conversation-search").is_some());
-    assert!(visual.debug_bounds("explorer-header").is_none());
-    assert!(visual.debug_bounds("changes-header").is_none());
-    assert!(visual.debug_bounds("graph-tab").is_none());
 }
 
 #[gpui::test]
@@ -308,14 +299,11 @@ fn original_sidebar_compact_rail_uses_vertical_workspace_tabs(cx: &mut TestAppCo
     assert_eq!(sidebar.right(), px(1500.));
     assert_eq!(sidebar.size.width, px(260.));
     assert!(visual.debug_bounds("classic-workspace-tabs").is_none());
-    assert!(visual.debug_bounds("rail-workspace-sessions").is_some());
+    assert!(visual.debug_bounds("rail-workspace-sessions").is_none());
     assert!(visual.debug_bounds("rail-workspace-files").is_some());
     assert!(visual.debug_bounds("rail-workspace-changes").is_some());
     assert_eq!(
-        visual
-            .debug_bounds("classic-conversation-search")
-            .unwrap()
-            .top(),
+        visual.debug_bounds("explorer-header").unwrap().top(),
         header.bottom()
     );
     #[cfg(target_os = "macos")]
@@ -366,13 +354,11 @@ fn original_sidebar_workspace_tabs_reorder_and_persist(cx: &mut TestAppContext) 
         })
         .unwrap();
     visual.run_until_parked();
-    let sessions = visual
-        .debug_bounds("classic-workspace-tab-sessions")
-        .unwrap();
+    let files = visual.debug_bounds("classic-workspace-tab-files").unwrap();
     let changes = visual
         .debug_bounds("classic-workspace-tab-changes")
         .unwrap();
-    visual.simulate_mouse_down(sessions.center(), MouseButton::Left, Default::default());
+    visual.simulate_mouse_down(files.center(), MouseButton::Left, Default::default());
     visual.simulate_mouse_move(changes.center(), MouseButton::Left, Default::default());
     visual.simulate_mouse_up(changes.center(), MouseButton::Left, Default::default());
     visual.run_until_parked();
@@ -380,26 +366,20 @@ fn original_sidebar_workspace_tabs_reorder_and_persist(cx: &mut TestAppContext) 
     let changes = visual
         .debug_bounds("classic-workspace-tab-changes")
         .unwrap();
-    let sessions = visual
-        .debug_bounds("classic-workspace-tab-sessions")
-        .unwrap();
-    assert!(files.left() < changes.left() && changes.left() < sessions.left());
+    assert!(changes.left() < files.left());
     window
         .update(visual, |shell, _, _| {
             assert_eq!(
                 shell.workspace.classic_sidebar_tab_order,
-                ["files", "changes", "sessions"]
+                ["changes", "files"]
             );
             assert_eq!(
                 shell.classic_sidebar_tab,
-                sidebar::classic::ClassicSidebarTab::Sessions
+                sidebar::classic::ClassicSidebarTab::Files
             );
             let saved = shell.latest_state.lock().unwrap().clone();
             let restored = Workspace::restore(Some(&saved), &[], "/work/monocode");
-            assert_eq!(
-                restored.classic_sidebar_tab_order,
-                ["files", "changes", "sessions"]
-            );
+            assert_eq!(restored.classic_sidebar_tab_order, ["changes", "files"]);
         })
         .unwrap();
 }

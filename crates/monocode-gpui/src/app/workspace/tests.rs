@@ -122,7 +122,6 @@ fn a_mono_joins_a_split_and_becomes_its_tab_again_when_alone() {
     assert!(pane < 0);
     assert_eq!(s.layout(1).leaf_ids(), vec![1, pane]);
     assert_eq!(s.active, Some(pane));
-    assert_eq!(s.scope_pane(1), 1, "a Mono never scopes its tab");
     assert_eq!(
         s.title_order,
         vec![TitleTab::Session(1), TitleTab::Session(2)]
@@ -443,4 +442,28 @@ fn desktop_snapshot_translation_deserializes_and_retains_unported_metadata() {
     assert_eq!(restored.docks["/work"].terminals, ["/work/sub"]);
     assert!(!restored.docks["/work"].open);
     assert_eq!(restored.desktop_workspace_snapshot.as_ref(), Some(&source));
+}
+#[test]
+fn the_project_tree_starts_on_the_shown_project_and_old_sessions_tabs_open_explorer() {
+    let old = r#"{"project":"/work/a","classic_sidebar_tabs":{"/work/a":"sessions"}}"#;
+    let state = Workspace::restore(Some(old), &[], "/work/a");
+    assert_eq!(
+        state.project_rail_expanded,
+        HashSet::from(["/work/a".to_string()])
+    );
+    assert_eq!(
+        crate::app::shell::sidebar::classic::ClassicSidebarTab::from_id(
+            &state.classic_sidebar_tabs["/work/a"]
+        ),
+        crate::app::shell::sidebar::classic::ClassicSidebarTab::Files
+    );
+    let mut closed = state.clone();
+    closed.project_rail_expanded.clear();
+    let saved = serde_json::to_string(&closed).unwrap();
+    assert!(
+        Workspace::restore(Some(&saved), &[], "/work/a")
+            .project_rail_expanded
+            .is_empty(),
+        "a tree the user closed stays closed"
+    );
 }

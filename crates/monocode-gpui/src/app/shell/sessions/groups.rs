@@ -52,8 +52,18 @@ fn folder_color(ix: usize) -> Option<gpui::Hsla> {
         .get(ix)
         .map(|&(h, s, l)| gpui::hsla(h / 360., s, l, 1.))
 }
+/// A folder's colour: its custom hex, else its palette swatch.
+pub(crate) fn folder_tint(folder: &monocode_core::session::groups::Folder) -> Option<gpui::Hsla> {
+    folder
+        .custom_color
+        .as_deref()
+        .and_then(|color| color.strip_prefix('#'))
+        .and_then(|color| u32::from_str_radix(color, 16).ok())
+        .map(|color| rgb(color).into())
+        .or_else(|| folder.color_index.and_then(folder_color))
+}
 /// Sidebar.tsx's REMINDERS_COLOR, amber-500.
-const REMINDERS_COLOR: u32 = 0xf59e0b;
+pub(crate) const REMINDERS_COLOR: u32 = 0xf59e0b;
 
 fn local_ms(at: NaiveDateTime) -> Option<u64> {
     Local
@@ -186,7 +196,11 @@ impl Shell {
         source: i64,
         cx: &App,
     ) -> Option<ListDrop> {
-        if !self.workspace.sidebar_visible || self.reminders.iter().any(|r| r.session_id == source)
+        // The original layout's rail tree lists several projects and takes
+        // no folder drops; a dragged row only opens beside a pane.
+        if self.workspace.classic_layout
+            || !self.workspace.sidebar_visible
+            || self.reminders.iter().any(|r| r.session_id == source)
         {
             return None;
         }
@@ -284,17 +298,34 @@ impl Shell {
         self.notify_sidebar(cx);
     }
     pub(crate) fn project_groups(&self) -> Groups {
+        self.groups_of(&self.workspace.project)
+    }
+    pub(crate) fn groups_of(&self, project: &str) -> Groups {
+        self.groups.get(project).cloned().unwrap_or_default()
+    }
+    /// The project holding `folder`: the rail's tree shows every project's.
+    pub(crate) fn folder_project(&self, folder: &str) -> String {
+        if self.project_groups().folder(folder).is_some() {
+            return self.workspace.project.clone();
+        }
         self.groups
-            .get(&self.workspace.project)
-            .cloned()
-            .unwrap_or_default()
+            .iter()
+            .find(|(_, groups)| groups.folder(folder).is_some())
+            .map_or_else(|| self.workspace.project.clone(), |(p, _)| p.clone())
     }
     pub(crate) fn update_groups(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Groups),
     ) {
-        let project = self.workspace.project.clone();
+        self.update_groups_in(self.workspace.project.clone(), cx, change);
+    }
+    pub(crate) fn update_groups_in(
+        &mut self,
+        project: String,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Groups),
+    ) {
         let groups = self.groups.entry(project.clone()).or_default();
         change(groups);
         let groups = groups.clone();
@@ -367,7 +398,13 @@ impl Shell {
         if !self.selected_sessions.contains(&id) {
             return vec![id];
         }
-        self.sidebar_session_ids(cx)
+        let listed = if self.workspace.classic_layout {
+            // The rail's tree lists every worktree of the session's project.
+            self.session_ids_in(&self.session_metadata(id, cx).summary.cwd, false, cx)
+        } else {
+            self.sidebar_session_ids(cx)
+        };
+        listed
             .into_iter()
             .filter(|id| self.selected_sessions.contains(id))
             .collect()
@@ -429,7 +466,7 @@ impl Shell {
         let summary = self.session_metadata(id, cx).summary;
         let ids = self.session_menu_ids(id, cx);
         let multiple = ids.len() > 1;
-        let groups = self.project_groups();
+        let groups = self.groups_of(&summary.cwd);
         let all_pinned = ids
             .iter()
             .all(|id| self.session_metadata(*id, cx).summary.pinned);
@@ -525,6 +562,7 @@ impl Shell {
         }
         let summary = self.session_metadata(id, cx).summary.clone();
         let ids = self.session_menu_ids(id, cx);
+        let project = summary.cwd.clone();
         match action {
             "copy-harness-session-id" | "copy-monocode-session-id" => {
                 let text = if action == "copy-harness-session-id" {
@@ -579,11 +617,10 @@ impl Shell {
                     due_at,
                     fired_at: None,
                 }));
-                let project = self.workspace.project.clone();
                 if let Some(groups) = self.groups.get_mut(&project) {
                     groups.reminders_collapsed = false;
                 }
-                self.update_groups(cx, |_| {});
+                self.update_groups_in(project, cx, |_| {});
                 self.store_write("set the reminder", cx, move |s| {
                     s.set_reminders(&ids, due_at)
                 });
@@ -593,15 +630,17 @@ impl Shell {
                     "{:x}",
                     monocode_core::sys::time::now_ms() ^ ((id as u64) << 40)
                 );
-                self.update_groups(cx, |groups| {
+                self.update_groups_in(project, cx, |groups| {
                     groups.create_folder(&ids, folder.clone());
                 });
                 self.start_rename(RenameTarget::Folder(folder), window, cx);
             }
-            "folder-remove" => self.update_groups(cx, |groups| groups.remove_sessions(&ids)),
+            "folder-remove" => {
+                self.update_groups_in(project, cx, |groups| groups.remove_sessions(&ids))
+            }
             add if add.starts_with("folder-add:") => {
                 let folder = add["folder-add:".len()..].to_string();
-                self.update_groups(cx, |groups| {
+                self.update_groups_in(project, cx, |groups| {
                     for id in &ids {
                         groups.add_to_folder(&folder, *id);
                     }
@@ -632,7 +671,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<MenuItem> {
         let selected = self
-            .project_groups()
+            .groups_of(&self.folder_project(folder))
             .folder(folder)
             .and_then(|f| f.color_index)
             .unwrap_or(0);
@@ -644,7 +683,8 @@ impl Shell {
         events.push(
             cx.subscribe(&swatches, move |this, _, SwatchPicked(color), cx| {
                 let color = *color;
-                this.update_groups(cx, |groups| groups.set_color(&id, color));
+                let project = this.folder_project(&id);
+                this.update_groups_in(project, cx, |groups| groups.set_color(&id, color));
             }),
         );
         let focus = swatches.read(cx).focus.clone();
@@ -664,7 +704,10 @@ impl Shell {
     ) {
         match action {
             "rename" => self.start_rename(RenameTarget::Folder(folder), window, cx),
-            "ungroup" => self.update_groups(cx, |groups| groups.dissolve(&folder)),
+            "ungroup" => {
+                let project = self.folder_project(&folder);
+                self.update_groups_in(project, cx, |groups| groups.dissolve(&folder))
+            }
             _ => {}
         }
     }

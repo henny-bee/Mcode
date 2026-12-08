@@ -28,8 +28,7 @@ impl Shell {
                 && self.session_sidebar_available(cx)
                 && self.workspace.sidebar_visible
                 && self.settings.is_none())
-            .then(|| self.classic_sidebar_tab.tool_tab())
-            .flatten();
+            .then(|| self.classic_sidebar_tab.tool_tab());
             let terminal_tab = self.terminal_in_panel(cx);
             panel.update(cx, |p, cx| {
                 p.set_shown(shown, cx);
@@ -79,7 +78,6 @@ impl Shell {
             sidebar::classic::ClassicSidebarTab::Changes => {
                 panel.update(cx, |panel, cx| panel.changes_split(cx))
             }
-            sidebar::classic::ClassicSidebarTab::Sessions => div().into_any_element(),
         }
     }
 

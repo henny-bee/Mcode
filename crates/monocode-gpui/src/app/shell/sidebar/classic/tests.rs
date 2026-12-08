@@ -8,7 +8,7 @@ fn original_window(cx: &mut TestAppContext) -> WindowHandle<Shell> {
         .update(cx, |shell, _, cx| {
             shell.workspace.classic_layout = true;
             shell.workspace.project_rail_open = true;
-            shell.classic_sidebar_tab = ClassicSidebarTab::Sessions;
+            shell.classic_sidebar_tab = ClassicSidebarTab::Files;
             shell.layout_changed(cx);
         })
         .unwrap();
@@ -50,33 +50,33 @@ fn original_workspace_tabs_hover_without_replacing_the_selected_fill(cx: &mut Te
         Default::default(),
     );
     visual.run_until_parked();
-    let sessions = visual
-        .debug_bounds("classic-workspace-tab-sessions")
-        .unwrap();
     let files = visual.debug_bounds("classic-workspace-tab-files").unwrap();
-    assert!(tab_has_fill(window, sessions, 0.1, visual));
-    assert!(!tab_has_fill(window, files, 0.05, visual));
+    let changes = visual
+        .debug_bounds("classic-workspace-tab-changes")
+        .unwrap();
+    assert!(tab_has_fill(window, files, 0.1, visual));
+    assert!(!tab_has_fill(window, changes, 0.05, visual));
 
-    visual.simulate_mouse_move(files.center(), None::<MouseButton>, Default::default());
+    visual.simulate_mouse_move(changes.center(), None::<MouseButton>, Default::default());
     visual.run_until_parked();
     assert!(
-        tab_has_fill(window, files, 0.05, visual),
+        tab_has_fill(window, changes, 0.05, visual),
         "an inactive workspace tab gains the Tauri hover wash"
     );
     assert!(
-        tab_has_fill(window, sessions, 0.1, visual),
+        tab_has_fill(window, files, 0.1, visual),
         "hovering another tab keeps the current selection"
     );
 
-    visual.simulate_mouse_move(sessions.center(), None::<MouseButton>, Default::default());
+    visual.simulate_mouse_move(files.center(), None::<MouseButton>, Default::default());
     visual.run_until_parked();
-    assert!(tab_has_fill(window, sessions, 0.1, visual));
+    assert!(tab_has_fill(window, files, 0.1, visual));
     assert!(
-        !tab_has_fill(window, files, 0.05, visual),
+        !tab_has_fill(window, changes, 0.05, visual),
         "the hover wash follows the pointer"
     );
     assert!(
-        !tab_has_fill(window, sessions, 0.05, visual),
+        !tab_has_fill(window, files, 0.05, visual),
         "the selected tab keeps its stronger wash on hover"
     );
 }

@@ -2,11 +2,14 @@ use super::*;
 
 impl Shell {
     pub(super) fn project_rail_heading(
-        &self,
+        &mut self,
         label: &'static str,
         compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The tree's sessions follow the session filter.
+        let filter = (label == "Projects" && !compact)
+            .then(|| self.sidebar_filter_button(cx).into_any_element());
         div()
             .debug_selector(move || format!("rail-heading-{}", label.to_lowercase()))
             .w_full()
@@ -46,6 +49,7 @@ impl Shell {
                         })),
                 )
             })
+            .children(filter)
             .when(label == "Projects", |d| {
                 let anchor = AnchorSlot::default();
                 d.child(
@@ -246,19 +250,7 @@ impl Shell {
             .inbox
             .as_ref()
             .is_some_and(|v| v.read(cx).unread_count() > 0);
-        let mut tabs = Vec::new();
-        for id in self
-            .workspace
-            .classic_sidebar_tab_order
-            .iter()
-            .map(String::as_str)
-            .chain(["sessions", "files", "changes"])
-        {
-            let tab = ClassicSidebarTab::from_id(id);
-            if !tabs.contains(&tab) {
-                tabs.push(tab);
-            }
-        }
+        let tabs = ClassicSidebarTab::normalize(&self.workspace.classic_sidebar_tab_order);
         let mono_rail =
             if self.workspace.project_rail_monos_pinned && self.workspace.preferences.monos {
                 self.monos
@@ -336,7 +328,6 @@ impl Shell {
             )
             .children(tabs.into_iter().map(|tab| {
                 let (label, glyph) = match tab {
-                    ClassicSidebarTab::Sessions => ("Sessions", "chatting"),
                     ClassicSidebarTab::Files => ("Explorer", "file-script"),
                     ClassicSidebarTab::Changes => ("Changes", "git-branch"),
                 };
@@ -352,7 +343,6 @@ impl Shell {
                         .is_some_and(|s| s.files > 0 || s.additions > 0 || s.deletions > 0);
                 icon_button(
                     match tab {
-                        ClassicSidebarTab::Sessions => "rail-workspace-sessions",
                         ClassicSidebarTab::Files => "rail-workspace-files",
                         ClassicSidebarTab::Changes => "rail-workspace-changes",
                     },
