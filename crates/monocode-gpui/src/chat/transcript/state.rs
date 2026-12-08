@@ -264,6 +264,7 @@ impl TranscriptView {
             phase_toggle: None,
             phase_layouts: HashMap::new(),
             phase_scrolls: HashMap::new(),
+            agent_tool_rows: HashMap::new(),
             windowed_phases: HashSet::new(),
             phase_max_height: px(280.),
             work_folds: HashMap::new(),

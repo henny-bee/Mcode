@@ -293,6 +293,16 @@ impl Completion {
     }
     /// A skill or provider command already named `/{name}`, which wins over
     /// MonoCode's own command of the same name.
+    /// Frees the project file list; the next `@` lists the files again, as
+    /// it already does once the list is 30 seconds old.
+    pub(crate) fn release_files(&mut self) {
+        if self.loading {
+            return;
+        }
+        self.files = Vec::new();
+        self.short_mentions = Default::default();
+        self.loaded = None;
+    }
     pub(crate) fn has_user_command(&self, name: &str) -> bool {
         self.skills
             .iter()

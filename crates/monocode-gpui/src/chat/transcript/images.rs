@@ -122,7 +122,7 @@ impl TranscriptView {
                         .flex_col()
                         .gap(px(6.))
                         .child(
-                            gpui::img(image.path.clone())
+                            crate::ui::image_memory::image(image.path.clone())
                                 .max_w(px(328.))
                                 .max_h(px(240.))
                                 .rounded(px(6.))
@@ -207,7 +207,7 @@ impl TranscriptView {
                     .border_color(content(0.08))
                     .overflow_hidden()
                     .child(
-                        gpui::img(path)
+                        crate::ui::image_memory::image(path)
                             .size_full()
                             .object_fit(gpui::ObjectFit::Contain),
                     ),

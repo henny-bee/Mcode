@@ -133,8 +133,9 @@ impl Shell {
         }
         let active = self.window_active;
         for (id, git) in &self.pane_gits {
-            let polling = active && split && leaves.contains(id);
+            let polling = split && leaves.contains(id);
             git.update(cx, |git, cx| {
+                git.set_focused(active, cx);
                 git.set_polling(polling && git.available(), cx)
             });
         }

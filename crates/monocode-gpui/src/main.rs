@@ -29,9 +29,9 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
-/// libmalloc keeps freed large spans dirty, so startup decodes and image churn
-/// stayed in the footprint. mimalloc 2 returns them; 3 retains churn too.
-#[cfg(target_os = "macos")]
+/// libmalloc and glibc keep freed spans resident (glibc in one arena per worker
+/// thread). mimalloc 2 returns them; 3 retains churn too.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

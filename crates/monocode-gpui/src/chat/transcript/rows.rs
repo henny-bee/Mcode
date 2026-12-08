@@ -1,6 +1,28 @@
 use super::*;
 
 impl TranscriptView {
+    /// Whether source row `ix` opens an agent tool call. Parsing every tool's
+    /// JSON, output and run steps included, on each rebuild was the hot path
+    /// while streaming, so the answer is kept until the row's text changes.
+    pub(super) fn agent_tool_row(&mut self, ix: usize) -> bool {
+        let row = &self.source[ix];
+        if row.role != "tool" || !row.first {
+            return false;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&row.text, &mut hasher);
+        let hash = std::hash::Hasher::finish(&hasher);
+        if let Some(&(seen, agent)) = self.agent_tool_rows.get(&ix)
+            && seen == hash
+        {
+            return agent;
+        }
+        let agent = serde_json::from_str::<ToolCall>(&row.text)
+            .is_ok_and(|call| matches!(call.panel(), Some(Panel::Agent(_))));
+        self.agent_tool_rows.insert(ix, (hash, agent));
+        agent
+    }
+
     /// `rebuild` for a caller that notifies itself.
     pub(super) fn rebuild_rows(&mut self, start: usize, cx: &mut Context<Self>) {
         #[cfg(test)]
@@ -93,20 +115,16 @@ impl TranscriptView {
             }
         }
         if !self.mono
-            && (self.source[current_turn..current_end].iter().any(|row| {
-                row.role == "tool"
-                    && row.first
-                    && serde_json::from_str::<ToolCall>(&row.text)
-                        .is_ok_and(|call| matches!(call.panel(), Some(Panel::Agent(_))))
-            }) || self.rows.iter().any(|row| {
-                self.messages
-                    .get(row.message)
-                    .is_some_and(|message| message.turn == current_turn)
-                    && matches!(
-                        &row.body,
-                        Body::Tool { call, .. } if matches!(call.panel(), Some(Panel::Agent(_)))
-                    )
-            }))
+            && ((current_turn..current_end).any(|ix| self.agent_tool_row(ix))
+                || self.rows.iter().any(|row| {
+                    self.messages
+                        .get(row.message)
+                        .is_some_and(|message| message.turn == current_turn)
+                        && matches!(
+                            &row.body,
+                            Body::Tool { call, .. } if matches!(call.panel(), Some(Panel::Agent(_)))
+                        )
+                }))
         {
             // Pinned runs sit below the fold's work rather than at their
             // original source offset. Rebuild the whole turn so a suffix
@@ -931,10 +949,22 @@ impl TranscriptView {
         // A closing live phase keeps its bounded window for the exit. Once
         // settled, an explicitly opened group returns to virtualized rows.
         let opens_running = self.phase_opens(true);
+        let live: HashSet<usize> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row.body {
+                Body::Phase {
+                    group,
+                    active: true,
+                    ..
+                } => Some(group),
+                _ => None,
+            })
+            .collect();
         for (&group, scroll) in &mut self.phase_scrolls {
-            let enabled = self.visible && self.rows.iter().any(|row| {
-                matches!(row.body, Body::Phase { group: id, active: true, .. } if id == group)
-            }) && self.phases.get(&group).copied().unwrap_or(opens_running);
+            let enabled = self.visible
+                && live.contains(&group)
+                && self.phases.get(&group).copied().unwrap_or(opens_running);
             scroll.enable(enabled);
         }
         self.index_messages();
