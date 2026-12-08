@@ -1,3 +1,4 @@
+mod agent_rows;
 mod follow;
 mod mono_status;
 mod scroll;

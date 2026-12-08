@@ -427,6 +427,7 @@ impl TranscriptView {
         self.history_requested = false;
         self.history_search = None;
         self.prepared_parsers = HashMap::new();
+        self.agent_tool_rows = HashMap::new();
         self.mono_groups = Default::default();
         self.attachment_images = HashMap::new();
         self.visuals = HashMap::new();

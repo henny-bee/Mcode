@@ -534,6 +534,9 @@ pub(crate) struct TranscriptView {
     phase_toggle: Option<usize>,
     phase_layouts: HashMap<usize, PhaseLayout>,
     phase_scrolls: HashMap<usize, live_phase::LiveScroll>,
+    /// Whether a source tool row opens an agent run, with the hash of the
+    /// text it was read from, so a rebuild parses only rows that changed.
+    agent_tool_rows: HashMap<usize, (u64, bool)>,
     windowed_phases: HashSet<usize>,
     phase_max_height: Pixels,
     work_folds: HashMap<usize, bool>,
