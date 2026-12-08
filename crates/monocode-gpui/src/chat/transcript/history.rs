@@ -371,6 +371,7 @@ impl TranscriptView {
         self.follow = Default::default();
         self.highlight_epoch = self.highlight_epoch.wrapping_add(1);
         self.highlights.clear();
+        self.code_scrolls.clear();
         self.highlighting.clear();
         self.highlight_queue.clear();
         self.highlight_active = false;
@@ -454,6 +455,7 @@ impl TranscriptView {
         // cannot repopulate this cache after suspension or after a quick reopen.
         self.highlight_epoch = self.highlight_epoch.wrapping_add(1);
         self.highlights = HashMap::new();
+        self.code_scrolls = HashMap::new();
         self.highlighting = HashSet::new();
         self.highlight_queue = VecDeque::new();
         self.highlight_active = false;

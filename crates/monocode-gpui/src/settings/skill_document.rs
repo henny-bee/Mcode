@@ -21,7 +21,7 @@ impl DocumentData {
         let rows = model::parse_full(body)
             .blocks
             .iter()
-            .flat_map(|block| markdown::rows(&block.block))
+            .flat_map(|block| markdown::document_rows(&block.block))
             .collect();
         let lines: Vec<_> = text.split_inclusive('\n').collect();
         let source = lines.chunks(24).map(|lines| lines.concat()).collect();

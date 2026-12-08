@@ -189,6 +189,31 @@ pub(crate) fn rows(block: &Block) -> Vec<MarkdownRow> {
     flatten(block, 0, 0, None, &mut rows);
     rows
 }
+
+/// [`rows`] with each code block whole again: its line pieces exist only for
+/// the transcript's virtualized list, so a document draws one box per block.
+pub(crate) fn document_rows(block: &Block) -> Vec<MarkdownRow> {
+    let mut out: Vec<MarkdownRow> = Vec::new();
+    for row in rows(block) {
+        if let Part::Code { fence, lines } = &row.part
+            && let Some(MarkdownRow {
+                part:
+                    Part::Code {
+                        fence: last,
+                        lines: last_lines,
+                    },
+                ..
+            }) = out.last_mut()
+            && Arc::ptr_eq(fence, last)
+            && last_lines.end == lines.start
+        {
+            last_lines.end = lines.end;
+            continue;
+        }
+        out.push(row);
+    }
+    out
+}
 fn flatten(
     block: &Block,
     indent: usize,

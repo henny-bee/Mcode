@@ -70,7 +70,7 @@ impl Preview {
 }
 fn append_markdown(rows: &mut Vec<Row>, text: &str, cwd: &str) {
     for block in &model::parse_full_hard_breaks(text).blocks {
-        for mut row in markdown::rows(&block.block) {
+        for mut row in markdown::document_rows(&block.block) {
             markdown::resolve_file_links(&mut row, cwd);
             rows.push(Row::Markdown(row));
         }

@@ -501,6 +501,8 @@ pub(crate) struct TranscriptView {
     fold_work: bool,
     search_match: Option<(usize, String)>,
     highlights: HashMap<u64, Option<Arc<HighlightedDocument>>>,
+    /// One sideways scroll per code block split into list rows, by fence key.
+    code_scrolls: HashMap<u64, gpui::ScrollHandle>,
     highlighting: HashSet<u64>,
     highlight_queue: VecDeque<Arc<Fence>>,
     highlight_active: bool,
