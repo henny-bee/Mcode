@@ -29,9 +29,9 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
-/// libmalloc and glibc keep freed spans resident (glibc in one arena per worker
-/// thread). mimalloc 2 returns them; 3 retains churn too.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+/// libmalloc, glibc and the Windows heap keep freed spans resident (glibc in
+/// one arena per worker thread). mimalloc 2 returns them; 3 retains churn too.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
