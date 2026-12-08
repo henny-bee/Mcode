@@ -129,8 +129,9 @@ impl Workspace {
                 state.preferences.empty_session = if games { "games" } else { "none" }.into();
             }
         }
-        let has_rail_state = saved
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        let saved_value = saved.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
+        let has_rail_state = saved_value
+            .as_ref()
             .is_some_and(|value| value.get("project_rail_pinned").is_some());
         if !has_rail_state {
             state.restore_project_rail_metadata();
@@ -144,6 +145,13 @@ impl Workspace {
         };
         if state.project.is_empty() {
             state.project = cwd.into();
+        }
+        // Before the project tree, only the shown project starts open.
+        if !saved_value
+            .as_ref()
+            .is_some_and(|value| value.get("project_rail_expanded").is_some())
+        {
+            state.project_rail_expanded.insert(state.project.clone());
         }
         for appearance in state.project_appearance.values_mut() {
             appearance.normalize();

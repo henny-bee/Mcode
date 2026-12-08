@@ -256,11 +256,6 @@ impl Shell {
             .update(cx, |monitor, cx| monitor.set_classic(classic, cx));
         self.invalidate_chrome(cx);
         self.drop_peek();
-        if !self.workspace.classic_layout && !self.query.is_empty() {
-            self.query.clear();
-            self.classic_session_search
-                .update(cx, |input, cx| input.set_text(String::new(), cx));
-        }
         self.sync_right_panel(cx);
         self.fit_sidebar(cx);
         self.persist(cx);

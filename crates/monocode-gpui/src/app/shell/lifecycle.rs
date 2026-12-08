@@ -137,7 +137,8 @@ impl Shell {
                             this.poll_automations(cx);
                         }
                         this.update_chat_visibility(cx);
-                        if this.workspace.sidebar_visible {
+                        // Relative dates: the sidebar's, or the rail tree's.
+                        if this.workspace.sidebar_visible || this.workspace.classic_layout {
                             this.notify_sidebar(cx);
                         }
                     })
@@ -202,9 +203,6 @@ impl Shell {
         let worktree_focus = workspace.worktree_focus.clone();
         let session_worktrees = sidebar_metadata.worktrees;
         let notification_state = glue::notifications::State::new(&workspace, store.clone(), cx);
-        let classic_session_search = sidebar::classic::session_search(cx);
-        let classic_search_subscription =
-            sidebar::classic::bind_session_search(&classic_session_search, cx);
         let classic_sidebar_tab = workspace
             .classic_sidebar_tabs
             .get(&workspace.project)
@@ -233,7 +231,6 @@ impl Shell {
             project_resize: None,
             classic_sidebar_tab,
             classic_tabs: Default::default(),
-            classic_session_search,
             classic_worktree_picker: None,
             sidebar_list: sidebar::list::SidebarList::new(cx),
             sidebar_slide: None,
@@ -406,7 +403,6 @@ impl Shell {
                 git_changes,
                 resource_observation,
                 resource_stops,
-                classic_search_subscription,
             ],
             generation: Arc::new(AtomicU64::new(0)),
             latest_state,
@@ -693,7 +689,7 @@ impl Shell {
                     .as_ref()
                     .is_some_and(|preview| preview.id == id)
                 {
-                    this.sidebar_frame.update(cx, |_, cx| cx.notify());
+                    this.notify_session_rows(cx);
                 }
             }));
         self.observe_orchestration(&view, id, cx);

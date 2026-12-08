@@ -402,7 +402,6 @@ pub(crate) struct Shell {
     project_resize: Option<(Pixels, f32)>,
     classic_sidebar_tab: sidebar::classic::ClassicSidebarTab,
     classic_tabs: sidebar::classic::WorkspaceTabs,
-    classic_session_search: Entity<input::Input>,
     classic_worktree_picker: Option<sidebar::classic::WorktreePicker>,
     sidebar_list: sidebar::list::SidebarList,
     sidebar_slide: Option<PaneSlide>,

@@ -3,6 +3,7 @@
 mod drag;
 mod header;
 mod rows;
+mod tree;
 use super::super::*;
 use crate::{
     app::workspace,
@@ -13,6 +14,8 @@ use crate::{
 };
 use gpui::{ListAlignment, ListState, list};
 use monocode_core::vcs::git::scm::DiffStats;
+use std::cell::Cell;
+pub(crate) use tree::TreeRow;
 
 const ICON_RAIL_WIDTH: f32 = 48.;
 
@@ -21,7 +24,13 @@ enum ProjectRailRow {
     Monos,
     Heading(&'static str),
     Group(String),
-    Project { path: String, grouped: bool },
+    /// A project and, when it is open, the session tree under it. The tree
+    /// is part of the item so it moves with the project when reordered.
+    Project {
+        path: String,
+        grouped: bool,
+        tree: Vec<TreeRow>,
+    },
     Gap,
     Empty,
 }
@@ -34,6 +43,11 @@ pub(crate) struct ProjectRailList {
     shifts: HashMap<String, TabShift>,
     settling: Option<String>,
     skip_click: bool,
+    /// Each open project's tree, rebuilt after session data changes.
+    trees: HashMap<String, Vec<TreeRow>>,
+    trees_stale: Cell<bool>,
+    /// How many loose sessions each project's tree shows (Show more).
+    limits: HashMap<String, usize>,
 }
 impl ProjectRailList {
     pub(crate) fn new(cx: &mut Context<Shell>) -> Self {
@@ -49,6 +63,9 @@ impl ProjectRailList {
                 {
                     bounds.set(None);
                 }
+                // The tree's session rows share the sidebar's hover anchors.
+                this.sidebar_list.clear_bounds();
+                this.sidebar_scrolled(cx);
                 this.projects_frame.update(cx, |_, cx| cx.notify());
             });
         });
@@ -61,7 +78,13 @@ impl ProjectRailList {
             shifts: HashMap::new(),
             settling: None,
             skip_click: false,
+            trees: HashMap::new(),
+            trees_stale: Cell::new(true),
+            limits: HashMap::new(),
         }
+    }
+    pub(crate) fn invalidate_sessions(&self) {
+        self.trees_stale.set(true);
     }
     fn update(&mut self, rows: Vec<ProjectRailRow>, compact: bool) {
         if compact != self.compact {
@@ -305,7 +328,7 @@ impl Shell {
                 )
                 .into_any();
         }
-        self.prepare_project_rail(compact);
+        self.prepare_project_rail(compact, cx);
         let owner = cx.weak_entity();
         let rows = list(self.project_rail_list.state.clone(), move |ix, _, cx| {
             owner
@@ -335,14 +358,44 @@ impl Shell {
             .children(self.live_agents_preview(cx))
             .child(self.app_update_footer(cx))
             .child(self.project_rail_footer(compact, cx))
+            .children(self.session_preview_popover(cx))
             .into_any_element()
     }
-    fn prepare_project_rail(&mut self, compact: bool) {
+    fn prepare_project_rail(&mut self, compact: bool, cx: &App) {
+        if self.project_rail_list.trees_stale.replace(false) {
+            self.project_rail_list.trees.clear();
+        }
+        // Hover anchors belong to the rows this render lays out.
+        self.sidebar_list.clear_bounds();
+        let tree = |this: &mut Self, path: &String| -> Vec<TreeRow> {
+            if compact || !this.workspace.project_rail_expanded.contains(path) {
+                return Vec::new();
+            }
+            if let Some(tree) = this.project_rail_list.trees.get(path) {
+                return tree.clone();
+            }
+            let limit = this
+                .project_rail_list
+                .limits
+                .get(path)
+                .copied()
+                .unwrap_or(tree::PAGE);
+            let rows = this.project_tree(path, limit, cx);
+            for row in &rows {
+                if let TreeRow::Session(id) | TreeRow::Member(id) = row {
+                    this.session_row_bounds.entry(*id).or_default();
+                }
+            }
+            this.project_rail_list
+                .trees
+                .insert(path.clone(), rows.clone());
+            rows
+        };
         let mut rows = Vec::new();
         if self.workspace.preferences.monos {
             rows.push(ProjectRailRow::Monos);
         }
-        let projects = &self.workspace.projects;
+        let projects = self.workspace.projects.clone();
         let pinned: Vec<_> = projects
             .iter()
             .filter(|p| self.workspace.project_rail_pinned.contains(*p))
@@ -352,17 +405,21 @@ impl Shell {
             if !compact {
                 rows.push(ProjectRailRow::Heading("Pinned"));
             }
-            rows.extend(pinned.into_iter().map(|path| ProjectRailRow::Project {
-                path,
-                grouped: false,
-            }));
+            for path in pinned {
+                let tree = tree(self, &path);
+                rows.push(ProjectRailRow::Project {
+                    path,
+                    grouped: false,
+                    tree,
+                });
+            }
             rows.push(ProjectRailRow::Gap);
         }
         if !self.workspace.project_rail_groups.is_empty() {
             if !compact {
                 rows.push(ProjectRailRow::Heading("Groups"));
             }
-            for group in &self.workspace.project_rail_groups {
+            for group in self.workspace.project_rail_groups.clone() {
                 let items: Vec<_> = projects
                     .iter()
                     .filter(|p| {
@@ -375,17 +432,21 @@ impl Shell {
                     rows.push(ProjectRailRow::Group(group.id.clone()));
                 }
                 if compact || !group.collapsed {
-                    rows.extend(items.into_iter().map(|path| ProjectRailRow::Project {
-                        path,
-                        grouped: !compact,
-                    }));
+                    for path in items {
+                        let tree = tree(self, &path);
+                        rows.push(ProjectRailRow::Project {
+                            path,
+                            grouped: !compact,
+                            tree,
+                        });
+                    }
                 }
             }
             rows.push(ProjectRailRow::Gap);
         }
         rows.push(ProjectRailRow::Heading("Projects"));
         let mut count = 0;
-        for path in projects {
+        for path in &projects {
             let grouped = self
                 .workspace
                 .project_rail_assignments
@@ -401,6 +462,7 @@ impl Shell {
                 rows.push(ProjectRailRow::Project {
                     path: path.clone(),
                     grouped: false,
+                    tree: tree(self, path),
                 });
             }
         }

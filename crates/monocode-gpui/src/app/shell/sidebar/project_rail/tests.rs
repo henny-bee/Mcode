@@ -361,3 +361,163 @@ fn new_boxy_style_is_independent_of_the_navigation_layout(cx: &mut TestAppContex
         })
         .unwrap();
 }
+
+/// Sessions in `project` with messages, newest last, live like opened chats.
+fn add_sessions(
+    shell: &mut Shell,
+    project: &str,
+    count: usize,
+    cx: &mut Context<Shell>,
+) -> Vec<i64> {
+    (0..count)
+        .map(|_| {
+            let mut summary = locked(&shell.store)
+                .unwrap()
+                .create("codex", project)
+                .unwrap();
+            summary.has_messages = true;
+            let id = summary.id;
+            shell.add(summary, cx);
+            if let Some(chat) = shell.sessions.get(&id) {
+                chat.update(cx, |chat, _| chat.summary.has_messages = true);
+            }
+            id
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn open_projects_list_their_sessions_and_page_with_show_more(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (window, a, _) = crate::app::shell::tests::window(cx);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    visual.simulate_resize(size(px(1500.), px(900.)));
+    let other = "/work/another-project";
+    let ids = window
+        .update(visual, |shell, _, cx| {
+            shell.workspace.classic_layout = true;
+            shell.workspace.project_rail_open = true;
+            shell.workspace.project_rail_expanded.clear();
+            let ids = add_sessions(shell, other, tree::PAGE + 2, cx);
+            shell.session_summaries.get_mut(&a).unwrap().pinned = true;
+            shell.sessions[&a].update(cx, |chat, _| chat.summary.pinned = true);
+            shell.groups.insert(
+                other.into(),
+                monocode_core::session::groups::Groups {
+                    folders: vec![monocode_core::session::groups::Folder {
+                        id: "fixes".into(),
+                        name: "Fixes".into(),
+                        session_ids: vec![ids[0]],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            );
+            shell.layout_changed(cx);
+            ids
+        })
+        .unwrap();
+    visual.run_until_parked();
+
+    // Pinned first, then folders, then a page of the newest loose sessions.
+    window
+        .update(visual, |shell, _, cx| {
+            let tree = shell.project_tree(other, tree::PAGE, cx);
+            assert_eq!(tree[0], TreeRow::Session(a));
+            assert_eq!(
+                tree[1],
+                TreeRow::Group {
+                    key: "folder:fixes".into(),
+                    open: true,
+                    count: 1
+                }
+            );
+            assert_eq!(tree[2], TreeRow::Member(ids[0]));
+            assert_eq!(tree[3], TreeRow::Session(*ids.last().unwrap()));
+            assert_eq!(tree.len(), 3 + tree::PAGE + 1);
+            assert_eq!(tree.last(), Some(&TreeRow::ShowMore));
+        })
+        .unwrap();
+
+    let row = |cx: &mut VisualTestContext, id: i64| {
+        cx.debug_bounds(Box::leak(format!("sidebar-session-{id}").into_boxed_str()))
+    };
+    assert!(visual.debug_bounds("rail-project-tree").is_none());
+    let chevron = visual.debug_bounds("rail-project-chevron-0").unwrap();
+    visual.simulate_click(chevron.center(), Default::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("rail-project-tree").is_some());
+    let project = visual.debug_bounds("rail-project-button-0").unwrap();
+    let pinned = row(visual, a).expect("the open project lists its sessions");
+    assert!(pinned.top() >= project.bottom());
+    assert!(pinned.left() > project.left(), "sessions sit indented");
+    // The oldest loose session waits behind Show more.
+    assert!(row(visual, ids[1]).is_none());
+    let more = visual.debug_bounds("rail-tree-show-more").unwrap();
+    visual.simulate_click(more.center(), Default::default());
+    visual.run_until_parked();
+    assert!(row(visual, ids[1]).is_some());
+    assert!(visual.debug_bounds("rail-tree-show-more").is_none());
+    window
+        .update(visual, |shell, _, _| {
+            assert!(shell.workspace.project_rail_expanded.contains(other));
+            assert_eq!(
+                shell.workspace.project, "/work/monocode",
+                "the chevron only opens"
+            );
+        })
+        .unwrap();
+
+    // A tree row opens its session and shows its project.
+    let target = row(visual, ids[3]).unwrap();
+    visual.simulate_click(target.center(), Default::default());
+    visual.run_until_parked();
+    window
+        .update(visual, |shell, _, _| {
+            assert_eq!(shell.workspace.active, Some(ids[3]));
+            assert_eq!(shell.workspace.project, other);
+        })
+        .unwrap();
+
+    let chevron = visual.debug_bounds("rail-project-chevron-0").unwrap();
+    visual.simulate_click(chevron.center(), Default::default());
+    visual.run_until_parked();
+    assert!(row(visual, a).is_none());
+    window
+        .update(visual, |shell, _, _| {
+            assert!(!shell.workspace.project_rail_expanded.contains(other));
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn a_split_holding_two_projects_shows_and_opens_under_both(cx: &mut TestAppContext) {
+    let (window, a, b) = crate::app::shell::tests::window(cx);
+    let other = "/work/another-project";
+    window
+        .update(cx, |shell, window, cx| {
+            shell.sessions[&b].update(cx, |chat, _| chat.summary.has_messages = true);
+            // `b` (this project) dropped beside `a` (the other project).
+            shell
+                .workspace
+                .place(b, a, crate::runtime::pane_layout::Edge::Right);
+            let tab = shell.workspace.tab_of(a).unwrap();
+            assert_eq!(shell.workspace.tab_of(b), Some(tab));
+            assert_eq!(shell.workspace.active, Some(b));
+            assert!(shell.visible_tabs(cx).contains(&TitleTab::Session(tab)));
+            assert_eq!(shell.tab_scope_pane(tab, cx), Some(b));
+
+            shell.select_project(other.into(), window, cx);
+            assert!(shell.visible_tabs(cx).contains(&TitleTab::Session(tab)));
+            assert_eq!(shell.workspace.project, other);
+            assert_eq!(
+                shell.workspace.active,
+                Some(a),
+                "the other project opens on its own pane of the split"
+            );
+            shell.open_title_tab(&TitleTab::Session(tab), window, cx);
+            assert_eq!(shell.workspace.active, Some(a));
+            assert_eq!(shell.workspace.project, other);
+        })
+        .unwrap();
+}

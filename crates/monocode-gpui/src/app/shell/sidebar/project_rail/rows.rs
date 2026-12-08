@@ -21,9 +21,11 @@ impl Shell {
                 .map(|m| m.update(cx, |m, cx| m.project_navigation_rail(compact, cx)))
                 .unwrap_or_else(|| div().into_any()),
             ProjectRailRow::Heading(label) => self.project_rail_heading(label, compact, cx),
-            ProjectRailRow::Project { path, grouped } => {
-                self.project_rail_row(ix, path, compact, grouped, row_gap, cx)
-            }
+            ProjectRailRow::Project {
+                path,
+                grouped,
+                tree,
+            } => self.project_rail_row(ix, path, compact, grouped, row_gap, &tree, cx),
             ProjectRailRow::Group(id) => self.project_rail_group_header(id, cx),
             ProjectRailRow::Gap => div().h(px(8.)).into_any(),
             ProjectRailRow::Empty => div()
@@ -290,6 +292,7 @@ impl Shell {
         controls
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn project_rail_row(
         &mut self,
         ix: usize,
@@ -297,6 +300,7 @@ impl Shell {
         compact: bool,
         grouped: bool,
         row_gap: bool,
+        tree: &[TreeRow],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ix = self
@@ -313,6 +317,10 @@ impl Shell {
         let options_path = path.clone();
         let pin_path = path.clone();
         let drag_path = path.clone();
+        let chevron_path = path.clone();
+        let new_path = path.clone();
+        let open = self.workspace.project_rail_expanded.contains(&path);
+        let tree = (!tree.is_empty()).then(|| self.project_rail_tree(&path, tree, cx));
         let pinned = self.workspace.project_rail_pinned.contains(&path);
         let offset = self.project_rail_project_offset(&path);
         let raised = self.project_rail_project_raised(&path);
@@ -339,186 +347,231 @@ impl Shell {
         } else {
             crate::ui::project_badge::project_icon(&appearance, &seed, 12.)
         };
+        let button = div()
+            .id(("rail-project-button", ix))
+            .debug_selector(move || format!("rail-project-button-{ix}"))
+            .group("project-rail-row")
+            .role(Role::Button)
+            .aria_label(format!("Switch project, {label}"))
+            .aria_description(path.clone())
+            .aria_selected(selected)
+            .cursor_pointer()
+            .w_full()
+            .h(px(32.))
+            .relative()
+            .px_2()
+            .rounded_md()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(px(14.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(content(1.))
+            .opacity(if selected { 1. } else { 0.65 })
+            .when(selected, |d| d.bg(content(0.1)))
+            .hover(|s| s.bg(content(0.08)).opacity(1.))
+            .child(
+                div()
+                    .size(px(16.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!compact && !reordering, |d| {
+                        d.group_hover("project-rail-row", |s| s.invisible())
+                    })
+                    .child(mark),
+            )
+            .when(!compact, |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .when(!reordering, |d| {
+                            d.group_hover("project-rail-row", |s| s.pr(px(44.)))
+                        })
+                        .child(label),
+                )
+            })
+            .when(!compact, |d| {
+                d.when_some(stats, |d, stats| {
+                    d.child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .gap_1()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_features(tabular())
+                            .when(!reordering, |d| {
+                                d.group_hover("project-rail-row", |s| s.invisible())
+                            })
+                            .when(stats.additions > 0, |d| {
+                                d.child(
+                                    div()
+                                        .text_color(rgb(DIFF_ADD))
+                                        .child(format!("+{}", format_integer(stats.additions))),
+                                )
+                            })
+                            .when(stats.deletions > 0, |d| {
+                                d.child(
+                                    div()
+                                        .text_color(rgb(DIFF_DEL))
+                                        .child(format!("-{}", format_integer(stats.deletions))),
+                                )
+                            }),
+                    )
+                })
+            })
+            .when(!compact, |d| {
+                d.child(
+                    div()
+                        .id(("rail-project-chevron", ix))
+                        .debug_selector(move || format!("rail-project-chevron-{ix}"))
+                        .role(Role::Button)
+                        .aria_label(if open {
+                            "Hide sessions"
+                        } else {
+                            "Show sessions"
+                        })
+                        .aria_expanded(open)
+                        .size(px(16.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(content(0.5))
+                        .hover(|s| s.text_color(content(1.)))
+                        .child(icon(
+                            if open {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            },
+                            14.,
+                        ))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_project_rail_expanded(&chevron_path, cx);
+                        })),
+                )
+            })
+            .when(!compact && !reordering, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_2()
+                        .top(px(8.))
+                        .invisible()
+                        .group_hover("project-rail-row", |s| s.visible())
+                        .child(
+                            icon_button(
+                                "rail-pin-project",
+                                if pinned {
+                                    "Unpin project"
+                                } else {
+                                    "Pin project"
+                                },
+                                if pinned { "pin-off" } else { "pin" },
+                            )
+                            .size(px(16.))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_project_rail_pin(&pin_path, cx);
+                                },
+                            )),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        // Left of the chevron, which stays put.
+                        .right(px(28.))
+                        .top(px(4.))
+                        .flex()
+                        .invisible()
+                        .group_hover("project-rail-row", |s| s.visible())
+                        .child(
+                            icon_button("rail-project-new-session", "New session", "plus")
+                                .debug_selector(move || format!("rail-project-new-session-{ix}"))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.new_session_in_project(new_path.clone(), window, cx);
+                                })),
+                        )
+                        .child(
+                            icon_button(
+                                "rail-project-options",
+                                "Project options",
+                                "more-horizontal",
+                            )
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(
+                                move |this, e: &gpui::ClickEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_menu(
+                                        MenuTarget::Project {
+                                            path: options_path.clone(),
+                                            rail: true,
+                                        },
+                                        Anchor::Point(e.position()),
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )),
+                        ),
+                )
+            })
+            .tooltip(move |_, cx| cx.new(|_| ProjectTooltip(tooltip.clone())).into())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if std::mem::take(&mut this.project_rail_list.skip_click) {
+                    return;
+                }
+                this.select_project(path.clone(), window, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    this.start_project_rail_drag(drag_path.clone(), false, e, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    this.open_menu(
+                        MenuTarget::Project {
+                            path: menu_path.clone(),
+                            rail: true,
+                        },
+                        Anchor::Point(e.position),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                }),
+            );
+        // The open tree rides along with its project row when reordered. A
+        // list item's root ignores offsets, so they go on the block inside it.
         let row = div()
             .id(("rail-project", ix))
             .debug_selector(move || format!("rail-project-{ix}"))
-            .h(px(if row_gap { 33. } else { 32. }))
             .pl(px(6.))
             .pr_2()
             .when(row_gap, |d| d.pb_px())
             .when(grouped, |d| d.px_3())
             .child(
                 div()
-                    .id(("rail-project-button", ix))
-                    .debug_selector(move || format!("rail-project-button-{ix}"))
-                    .group("project-rail-row")
-                    .role(Role::Button)
-                    .aria_label(format!("Switch project, {label}"))
-                    .aria_description(path.clone())
-                    .aria_selected(selected)
-                    .cursor_pointer()
-                    .size_full()
                     .relative()
                     .top(px(offset))
-                    .px_2()
-                    .rounded_md()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(content(1.))
-                    .opacity(if selected { 1. } else { 0.65 })
-                    .when(selected, |d| d.bg(content(0.1)))
-                    .hover(|s| s.bg(content(0.08)).opacity(1.))
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(!compact && !reordering, |d| {
-                                d.group_hover("project-rail-row", |s| s.invisible())
-                            })
-                            .child(mark),
-                    )
-                    .when(!compact, |d| {
-                        d.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .when(!reordering, |d| {
-                                    d.group_hover("project-rail-row", |s| s.pr(px(24.)))
-                                })
-                                .child(label),
-                        )
-                    })
-                    .when(!compact, |d| {
-                        d.when_some(stats, |d, stats| {
-                            d.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .gap_1()
-                                    .text_size(px(11.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .font_features(tabular())
-                                    .when(!reordering, |d| {
-                                        d.group_hover("project-rail-row", |s| s.invisible())
-                                    })
-                                    .when(stats.additions > 0, |d| {
-                                        d.child(
-                                            div().text_color(rgb(DIFF_ADD)).child(format!(
-                                                "+{}",
-                                                format_integer(stats.additions)
-                                            )),
-                                        )
-                                    })
-                                    .when(stats.deletions > 0, |d| {
-                                        d.child(
-                                            div().text_color(rgb(DIFF_DEL)).child(format!(
-                                                "-{}",
-                                                format_integer(stats.deletions)
-                                            )),
-                                        )
-                                    }),
-                            )
-                        })
-                    })
-                    .when(!compact && !reordering, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .left_2()
-                                .top(px(8.))
-                                .invisible()
-                                .group_hover("project-rail-row", |s| s.visible())
-                                .child(
-                                    icon_button(
-                                        "rail-pin-project",
-                                        if pinned {
-                                            "Unpin project"
-                                        } else {
-                                            "Pin project"
-                                        },
-                                        if pinned { "pin-off" } else { "pin" },
-                                    )
-                                    .size(px(16.))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.toggle_project_rail_pin(&pin_path, cx);
-                                        },
-                                    )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .right_1()
-                                .top(px(4.))
-                                .invisible()
-                                .group_hover("project-rail-row", |s| s.visible())
-                                .child(
-                                    icon_button(
-                                        "rail-project-options",
-                                        "Project options",
-                                        "more-horizontal",
-                                    )
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_click(cx.listener(
-                                        move |this, e: &gpui::ClickEvent, window, cx| {
-                                            cx.stop_propagation();
-                                            this.open_menu(
-                                                MenuTarget::Project {
-                                                    path: options_path.clone(),
-                                                    rail: true,
-                                                },
-                                                Anchor::Point(e.position()),
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    )),
-                                ),
-                        )
-                    })
-                    .child(bounds.probe())
-                    .tooltip(move |_, cx| cx.new(|_| ProjectTooltip(tooltip.clone())).into())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if std::mem::take(&mut this.project_rail_list.skip_click) {
-                            return;
-                        }
-                        this.select_project(path.clone(), window, cx)
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                            this.start_project_rail_drag(drag_path.clone(), false, e, window, cx);
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                            this.open_menu(
-                                MenuTarget::Project {
-                                    path: menu_path.clone(),
-                                    rail: true,
-                                },
-                                Anchor::Point(e.position),
-                                window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ),
+                    .child(button)
+                    .children(tree)
+                    .child(bounds.probe()),
             )
             .into_any_element();
         if raised {

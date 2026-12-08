@@ -150,6 +150,8 @@ pub(crate) struct Workspace {
     pub project_rail_pinned: HashSet<String>,
     pub project_rail_groups: Vec<ProjectRailGroup>,
     pub project_rail_assignments: HashMap<String, String>,
+    /// Projects whose sessions the rail lists under them.
+    pub project_rail_expanded: HashSet<String>,
     pub classic_sidebar_tabs: HashMap<String, String>,
     pub classic_sidebar_tab_order: Vec<String>,
     pub new_layout_prompt_dismissed: bool,
@@ -390,6 +392,7 @@ impl Default for Workspace {
             project_rail_pinned: HashSet::new(),
             project_rail_groups: Vec::new(),
             project_rail_assignments: HashMap::new(),
+            project_rail_expanded: HashSet::new(),
             classic_sidebar_tabs: HashMap::new(),
             classic_sidebar_tab_order: Vec::new(),
             new_layout_prompt_dismissed: false,

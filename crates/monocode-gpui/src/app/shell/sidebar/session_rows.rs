@@ -5,7 +5,7 @@ impl Shell {
         self.preview_open = None;
         self.preview_close = None;
         if self.session_preview.take().is_some() {
-            self.sidebar_frame.update(cx, |_, cx| cx.notify());
+            self.notify_session_rows(cx);
         }
     }
 
@@ -52,7 +52,7 @@ impl Shell {
                     anchor,
                     surface: AnchorSlot::default(),
                 });
-                this.sidebar_frame.update(cx, |_, cx| cx.notify());
+                this.notify_session_rows(cx);
                 // An already-open conversation has its own live metadata.
                 (!this.sessions.contains_key(&id)).then(|| this.store.clone())
             }) else {
@@ -70,7 +70,7 @@ impl Shell {
                     .filter(|preview| preview.id == id)
                 {
                     preview.data = data;
-                    this.sidebar_frame.update(cx, |_, cx| cx.notify());
+                    this.notify_session_rows(cx);
                 }
             });
         }));
@@ -95,7 +95,7 @@ impl Shell {
             self.session_hover = None;
         }
         if previous != self.session_hover {
-            self.sidebar_frame.update(cx, |_, cx| cx.notify());
+            self.notify_session_rows(cx);
         }
         if hovered && compact {
             self.preview_close = None;

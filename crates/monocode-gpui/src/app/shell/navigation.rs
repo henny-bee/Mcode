@@ -260,7 +260,17 @@ impl Shell {
 
     pub(super) fn notify_sidebar(&self, cx: &mut Context<Self>) {
         self.sidebar_list.invalidate_structure();
+        self.project_rail_list.invalidate_sessions();
+        self.notify_session_rows(cx);
+    }
+
+    /// Repaint wherever session rows are drawn: the sidebar, and in the
+    /// original layout the rail's project tree.
+    pub(super) fn notify_session_rows(&self, cx: &mut Context<Self>) {
         self.sidebar_frame.update(cx, |_, cx| cx.notify());
+        if self.workspace.classic_layout {
+            self.projects_frame.update(cx, |_, cx| cx.notify());
+        }
     }
 
     pub(super) fn invalidate_chrome(&self, cx: &mut Context<Self>) {
@@ -571,6 +581,7 @@ impl Shell {
             }
         }
         self.workspace.collapsed.remove(&path);
+        self.workspace.project_rail_expanded.insert(path.clone());
         // Original-layout project buttons leave the standalone Mono/app view.
         // The new layout restores each project's selected tab, including Monos.
         let remembered_session = self
@@ -605,23 +616,7 @@ impl Shell {
                     .tabs
                     .iter()
                     .rev()
-                    .find(|id| {
-                        self.session_summaries.contains_key(
-                            &self
-                                .workspace
-                                .session_for_pane(self.workspace.scope_pane(**id)),
-                        ) && self
-                            .session_metadata(
-                                self.workspace
-                                    .session_for_pane(self.workspace.scope_pane(**id)),
-                                cx,
-                            )
-                            .summary
-                            .cwd
-                            == path
-                            && self.in_worktree_scope(self.workspace.scope_pane(**id), cx)
-                    })
-                    .map(|tab| self.workspace.tab_focus(*tab))
+                    .find_map(|tab| self.tab_scope_pane(*tab, cx))
             });
         if let Some(id) = self.workspace.active {
             self.activate_session(id, window, cx);
@@ -798,6 +793,12 @@ impl Shell {
 
     /// The project's sessions as the sidebar lists them, top to bottom.
     pub(super) fn sidebar_session_ids(&self, cx: &App) -> Vec<i64> {
+        self.session_ids_in(&self.workspace.project, true, cx)
+    }
+
+    /// `project`'s sessions, newest first. `sidebar` adds the session list's
+    /// worktree and search narrowing; the rail's tree lists every worktree.
+    pub(crate) fn session_ids_in(&self, project: &str, sidebar: bool, cx: &App) -> Vec<i64> {
         let start = self
             .workspace
             .session_filters
@@ -811,10 +812,10 @@ impl Shell {
                 .monos
                 .as_ref()
                 .is_some_and(|m| m.read(cx).hidden_session(id))
-                && s.summary.cwd == self.workspace.project
+                && s.summary.cwd == project
                 && s.summary.has_messages
                 && !self.orchestration_worker(id)
-                && self.in_sidebar_worktree_scope(id, cx)
+                && (!sidebar || self.in_sidebar_worktree_scope(id, cx))
         };
         let shown: HashSet<_> = self
             .order
@@ -835,7 +836,8 @@ impl Shell {
                             .get(id)
                             .is_some_and(|caller| shown.contains(caller)))
                     && self.filter_session(*id, start, cx)
-                    && (self.query.is_empty()
+                    && (!sidebar
+                        || self.query.is_empty()
                         || if self.workspace.classic_layout {
                             self.classic_session_matches_query(*id, cx)
                         } else {
