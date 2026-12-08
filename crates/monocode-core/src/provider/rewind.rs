@@ -222,11 +222,13 @@ pub fn claude_first_prompt(
     account: &crate::session::profile::Profile,
     session: &str,
 ) -> Option<String> {
-    std::fs::read_to_string(claude_transcript(account, session)?)
-        .ok()?
-        .lines()
+    // Read line by line: the transcript can be hundreds of MB and the first
+    // prompt sits near its start.
+    let file = std::fs::File::open(claude_transcript(account, session)?).ok()?;
+    std::io::BufRead::lines(std::io::BufReader::new(file))
+        .map_while(Result::ok)
         .filter(|line| line.contains("\"uuid\""))
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
         .filter(|entry| entry["isSidechain"] != true)
         .filter_map(|entry| claude_prompt_text(&entry))
         .find(|text| !text.trim().is_empty() && !text.trim_start().starts_with('<'))
@@ -243,15 +245,20 @@ const DRIFT: usize = 3;
 /// wins when its text matches; otherwise the nearest one within `DRIFT` whose
 /// text matches. A message without text only takes the counted place.
 fn claude_boundary(
-    transcript: &str,
+    transcript: impl std::io::BufRead,
     expected: &str,
     later: usize,
     from: Option<&str>,
 ) -> Result<(Option<String>, String), String> {
     let mut entries = HashMap::new();
     let mut cursor = None;
-    for line in transcript.lines().filter(|line| line.contains("\"uuid\"")) {
-        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+    let mut compacted = false;
+    for line in transcript.lines().map_while(Result::ok) {
+        compacted |= line.contains("\"compact_boundary\"");
+        if !line.contains("\"uuid\"") {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         let Some(id) = entry["uuid"]
@@ -313,7 +320,7 @@ fn claude_boundary(
     // before it.
     // ponytail: any compaction in the file explains a missed prompt; check the
     // entry the walk ended on if that ever misleads.
-    Err(if transcript.contains("\"compact_boundary\"") {
+    Err(if compacted {
         "Claude compacted this chat after this message, so it can't go back past that point"
     } else {
         "Claude did not save this message; history was preserved"
@@ -364,9 +371,15 @@ fn claude_rewind(
     let (session, pending) = claude_resume(binding);
     let transcript = claude_transcript(&request.settings.account, session)
         .ok_or("Could not find the Claude conversation to rewind")?;
-    let transcript = std::fs::read_to_string(transcript)
+    // Read line by line: the transcript can be hundreds of MB.
+    let transcript = std::fs::File::open(transcript)
         .map_err(|error| format!("Could not read the Claude conversation: {error}"))?;
-    let (at, prompt) = claude_boundary(&transcript, &request.prompt, later, pending)?;
+    let (at, prompt) = claude_boundary(
+        std::io::BufReader::new(transcript),
+        &request.prompt,
+        later,
+        pending,
+    )?;
     // The warm process still holds the turns about to be dropped.
     parked::discard_session(request);
     let binding = at.map(|at| format!("{session}{CLAUDE_AT}{at}"));
@@ -425,9 +438,14 @@ pub fn restore_files_only(request: Request, later: usize) -> Result<(), RewindEr
     let (session, pending) = claude_resume(binding);
     let transcript = claude_transcript(&request.settings.account, session)
         .ok_or("Could not find the Claude conversation to restore from")?;
-    let transcript = std::fs::read_to_string(transcript)
+    let transcript = std::fs::File::open(transcript)
         .map_err(|error| format!("Could not read the Claude conversation: {error}"))?;
-    let (_, prompt) = claude_boundary(&transcript, &request.prompt, later, pending)?;
+    let (_, prompt) = claude_boundary(
+        std::io::BufReader::new(transcript),
+        &request.prompt,
+        later,
+        pending,
+    )?;
     parked::discard_session(&request);
     run_claude(
         claude_rewind_files(&request, session, &prompt)?,
@@ -764,12 +782,12 @@ mod tests {
         ]
         .join("\n");
         let at = |expected, later, from| {
-            claude_boundary(&transcript, expected, later, from).map(|(at, _)| at)
+            claude_boundary(transcript.as_bytes(), expected, later, from).map(|(at, _)| at)
         };
         assert_eq!(at("Third", 0, None).unwrap().as_deref(), Some("i2"));
         assert_eq!(at("Second prompt", 1, None).unwrap().as_deref(), Some("x1"));
         // The prompt's own id is what file restores are keyed by.
-        let (_, prompt) = claude_boundary(&transcript, "Second prompt", 1, None).unwrap();
+        let (_, prompt) = claude_boundary(transcript.as_bytes(), "Second prompt", 1, None).unwrap();
         assert_eq!(prompt, "p2");
         // Nothing precedes the first prompt, so no history survives the cut.
         assert_eq!(at("First", 2, None).unwrap(), None);
@@ -780,7 +798,7 @@ mod tests {
         assert_eq!(at("First", 1, None).unwrap(), None);
         assert_eq!(at("Third", 2, None).unwrap().as_deref(), Some("i2"));
         assert!(at("Elsewhere", 0, None).is_err());
-        assert!(claude_boundary("", "First", 0, None).is_err());
+        assert!(claude_boundary("".as_bytes(), "First", 0, None).is_err());
         // A compaction's new chain holds nothing from before it.
         let compacted = [
             claude_line("p1", None, "user", json!("First")),
@@ -789,7 +807,7 @@ mod tests {
             claude_line("p2", Some("c1"), "user", json!("Second")),
         ]
         .join("\n");
-        let error = claude_boundary(&compacted, "First", 1, None).unwrap_err();
+        let error = claude_boundary(compacted.as_bytes(), "First", 1, None).unwrap_err();
         assert!(error.starts_with("Claude compacted this chat"));
     }
     #[test]
@@ -803,8 +821,9 @@ mod tests {
             claude_line("p3", Some("a2"), "user", json!([{"type":"image","source":{}}])),
         ]
         .join("\n");
-        let at =
-            |expected, later| claude_boundary(&transcript, expected, later, None).map(|(at, _)| at);
+        let at = |expected, later| {
+            claude_boundary(transcript.as_bytes(), expected, later, None).map(|(at, _)| at)
+        };
         // The image-only message is found by its place alone.
         assert_eq!(at("", 0).unwrap().as_deref(), Some("a2"));
         // A slash command saved as tags, past a notification Claude wrote itself.
