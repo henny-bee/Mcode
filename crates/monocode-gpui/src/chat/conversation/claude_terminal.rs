@@ -443,6 +443,16 @@ impl Conversation {
 
     /// Starts or ends the CLI's turn as the CLI reports it, so the
     /// sidebar's Working card and marks follow a session run in the CLI.
+    /// Hangs up the CLI of a chat no tab shows anymore, unless a turn is
+    /// running in it. Each CLI holds a few hundred MB; showing the chat again
+    /// starts one that resumes the conversation.
+    pub(crate) fn release_claude_terminal(&mut self) {
+        if self.cli_turn.is_none() && !self.busy && !self.switching_mode {
+            self.claude_terminal = None;
+            self.claude_start = None;
+        }
+    }
+
     fn cli_turn_seen(&mut self, running: bool, cx: &mut Context<Self>) {
         let exited = self
             .claude_terminal

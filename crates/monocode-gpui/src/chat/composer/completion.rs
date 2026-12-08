@@ -293,14 +293,15 @@ impl Completion {
     }
     /// A skill or provider command already named `/{name}`, which wins over
     /// MonoCode's own command of the same name.
-    /// Frees the project file list; the next `@` lists the files again, as
-    /// it already does once the list is 30 seconds old.
+    /// Frees the project file list and notes; the next `@` lists them again,
+    /// as it already does once the list is 30 seconds old.
     pub(crate) fn release_files(&mut self) {
         if self.loading {
             return;
         }
         self.files = Vec::new();
         self.short_mentions = Default::default();
+        self.notes = Vec::new();
         self.loaded = None;
     }
     pub(crate) fn has_user_command(&self, name: &str) -> bool {
@@ -525,7 +526,15 @@ impl Completion {
                         .ok()
                         .and_then(|s| s.list_notes().ok())
                 })
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .into_iter()
+                // Suggestions read titles, slugs and tags; each chat would
+                // otherwise hold every note's body.
+                .map(|note| monocode_core::session::notes::Note {
+                    body: String::new(),
+                    ..note
+                })
+                .collect::<Vec<_>>();
             let skills = monocode_core::provider::skills::list_skills(cwd.clone(), Some(disabled))
                 .unwrap_or_default();
             let files =

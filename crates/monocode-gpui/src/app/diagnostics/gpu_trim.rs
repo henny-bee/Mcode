@@ -2,6 +2,8 @@
 //! glyph, icon and image any frame drew, and renderers keep the buffers of
 //! their busiest frame, so without this the footprint only ever grows.
 //! Trimming clears them and redraws once; only what is on screen comes back.
+//! Windows also gets back the pages the app holds, which it lists as the
+//! app's memory until something else needs them.
 use gpui::App;
 use std::{
     cell::Cell,
@@ -49,6 +51,7 @@ pub(crate) fn start(cx: &mut App) {
             if quiet && due {
                 trimmed = Some(now);
                 cx.update(trim);
+                release_pages();
             }
         }
     })
@@ -60,6 +63,30 @@ fn trim(cx: &mut App) {
     gpui_apple::metal_renderer::trim();
     cx.clear_sprite_atlases();
 }
+
+/// Empties the working set: pages move to Windows' standby list and fault
+/// back in only when touched, so an idle app shows what it really uses.
+/// Runs only once the app is quiet, after the trim's single redraw.
+#[cfg(windows)]
+fn release_pages() {
+    use std::ffi::c_void;
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn SetProcessWorkingSetSizeEx(
+            process: *mut c_void,
+            min: usize,
+            max: usize,
+            flags: u32,
+        ) -> i32;
+    }
+    // (SIZE_T)-1 for both sizes asks Windows to remove every page it can.
+    unsafe {
+        SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0);
+    }
+}
+
+#[cfg(not(windows))]
+fn release_pages() {}
 
 #[cfg(test)]
 mod tests {

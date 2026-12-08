@@ -204,6 +204,7 @@ fn git_grep_capped(
             options.whole_word,
             options.regex,
         );
+        let preview = clip_preview(&preview, column);
         matches.push(SearchMatch {
             path,
             relative,
@@ -296,7 +297,7 @@ fn scan_files(
                     relative: file.relative.clone(),
                     line: (index + 1) as u32,
                     column,
-                    preview: line.to_string(),
+                    preview: clip_preview(line, column),
                 });
                 if matches.len() >= MAX_MATCHES {
                     truncated = true;
@@ -315,6 +316,19 @@ fn find_on_line(line: &str, needle: &str, options: &SearchOptions) -> Option<u32
         .build()
         .ok()?;
     find_with_matcher(line, &matcher, options.whole_word)
+}
+
+/// The part of a long line around its match. A minified file's line can be
+/// hundreds of KB, and up to `MAX_MATCHES` previews are kept. `column` is the
+/// match's 1-based character column, which still points into the whole line.
+fn clip_preview(line: &str, column: u32) -> String {
+    const BEFORE: usize = 80;
+    const KEEP: usize = 240;
+    if line.len() <= KEEP {
+        return line.to_owned();
+    }
+    let start = (column as usize).saturating_sub(1).saturating_sub(BEFORE);
+    line.chars().skip(start).take(KEEP).collect()
 }
 
 fn find_with_matcher(line: &str, matcher: &regex::Regex, whole_word: bool) -> Option<u32> {
@@ -425,6 +439,16 @@ mod tests {
             .status
             .success());
     }
+    #[test]
+    fn a_long_line_keeps_only_the_text_around_its_match() {
+        let line = format!("{}needle{}", "a".repeat(10_000), "b".repeat(10_000));
+        let preview = clip_preview(&line, 10_001);
+        assert_eq!(preview.chars().count(), 240);
+        assert!(preview.starts_with(&"a".repeat(80)));
+        assert_eq!(preview.find("needle"), Some(80));
+        assert_eq!(clip_preview("short needle", 7), "short needle");
+    }
+
     #[test]
     fn fallback_finds_literal_content_and_unicode_columns_and_skips_binary() {
         let dir = tempfile::tempdir().unwrap();

@@ -526,6 +526,10 @@ impl Explorer {
         });
         self.expanded = saved.expanded;
         self.selected = saved.selected;
+        // Listings of the last project's folders, or of folders closed here,
+        // are read again when they open.
+        let expanded = &self.expanded;
+        self.dirs.retain(|path, _| expanded.contains(path));
         self.naming = None;
         self.clip = None;
         self.menu = None;
