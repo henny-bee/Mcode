@@ -7,18 +7,6 @@ impl Conversation {
     pub(super) fn history_ready(&self) -> bool {
         self.loaded && !self.history_unloaded && !self.loading
     }
-    /// Nothing is lost if this view is dropped: its history was unloaded,
-    /// which `unload_history` allows only with nothing typed, queued or
-    /// pending, and no turn or Claude CLI runs. Opening it again builds a new
-    /// view from the store.
-    pub(crate) fn releasable(&self) -> bool {
-        self.history_unloaded
-            && !self.loading
-            && !self.busy
-            && self.cli_turn.is_none()
-            && self.claude_terminal.is_none()
-            && self.claude_start.is_none()
-    }
     pub(crate) fn needs_history_restore(&self) -> bool {
         self.history_unloaded || self.loading || (!self.loaded && self.summary.has_messages)
     }
