@@ -171,6 +171,8 @@ impl Shell {
         }
         self.workspace.projects.retain(|p| p != path);
         self.workspace.project_rail_pinned.remove(path);
+        // Dropping a dock terminal stops its shell.
+        self.terminals.remove(path);
         if self.workspace.project == path {
             let next = self
                 .workspace
