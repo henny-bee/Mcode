@@ -268,11 +268,6 @@ impl Notes {
 
     /// Serializing at the editor boundary means a delayed save never overwrites
     /// a newer edit or resurrects a deleted note.
-    /// Whether every edit reached the store.
-    pub(crate) fn saved(&self) -> bool {
-        !self.dirty
-    }
-
     pub(crate) fn flush(&mut self, cx: &mut Context<Self>) {
         self.add_tag(cx);
         self.persist(true, cx);
