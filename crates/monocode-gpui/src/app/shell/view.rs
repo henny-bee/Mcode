@@ -234,8 +234,10 @@ impl Render for Shell {
         self.sync_right_panel(cx);
         let right_shown = self.right_panel_shown(cx);
         self.right_drawn = if right_shown { right_width } else { 0. };
-        let poll_git = self.window_active && !self.mono_active(cx);
+        let poll_git = !self.mono_active(cx);
+        let focused = self.window_active;
         self.git.update(cx, |git, cx| {
+            git.set_focused(focused, cx);
             git.set_polling(poll_git && git.available(), cx)
         });
         if let Some(panel) = &self.right_panel {

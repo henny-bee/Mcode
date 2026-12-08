@@ -90,6 +90,9 @@ pub(crate) struct ProjectGit {
     stats_loaded: Option<Instant>,
     /// Reads while status is visible: a file watcher, or a timer without one.
     poll: Option<[Task<()>; 2]>,
+    /// The window has focus. Without it the watcher stays but its changes
+    /// wait for the read that focusing starts.
+    focused: bool,
 }
 impl EventEmitter<GitChanged> for ProjectGit {}
 impl EventEmitter<FilesChanged> for ProjectGit {}
@@ -113,6 +116,7 @@ impl ProjectGit {
             mutations: 0,
             stats_loaded: None,
             poll: None,
+            focused: true,
         };
         this.set_project(project, cx);
         this
@@ -151,6 +155,17 @@ impl ProjectGit {
             self.reload(cx);
         }
     }
+    /// Keeps the watcher while the window is in the background, so focusing
+    /// reads once instead of walking the whole checkout to watch it again.
+    pub(crate) fn set_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if focused == self.focused {
+            return;
+        }
+        self.focused = focused;
+        if focused && self.poll.is_some() {
+            self.reload(cx);
+        }
+    }
     /// While the project's Git status is visible, read it again whenever the
     /// checkout or its Git directory changes on disk, and every 30s besides.
     /// Without a file watcher, poll every 2s instead.
@@ -178,8 +193,10 @@ impl ProjectGit {
                 })
                 .await;
             let changed = |this: &mut Self, cx: &mut Context<Self>| {
-                cx.emit(FilesChanged);
-                this.reload(cx);
+                if this.focused {
+                    cx.emit(FilesChanged);
+                    this.reload(cx);
+                }
             };
             let Some((_watch, changes)) = watch else {
                 loop {
@@ -203,7 +220,12 @@ impl ProjectGit {
         let repair = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(REPAIR).await;
-                if this.update(cx, |this, cx| this.reload(cx)).is_err() {
+                let read = |this: &mut Self, cx: &mut Context<Self>| {
+                    if this.focused {
+                        this.reload(cx);
+                    }
+                };
+                if this.update(cx, read).is_err() {
                     break;
                 }
             }
