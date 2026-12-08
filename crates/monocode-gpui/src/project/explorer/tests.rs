@@ -1,5 +1,44 @@
-use super::{changed_range, typed_folder};
+use super::{Explorer, changed_range, typed_folder};
+use crate::runtime::git_status::ProjectGit;
+use gpui::{AppContext, TestAppContext};
 use std::path::Path;
+
+#[gpui::test]
+fn a_refresh_rereads_an_open_folder_under_the_root(cx: &mut TestAppContext) {
+    // On Windows the temp folder has `\`, the form that broke matching.
+    let dir = std::env::temp_dir().join(format!("monocode-explorer-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let window = cx.update(|cx| {
+        cx.open_window(Default::default(), |window, cx| {
+            let git = cx.new(|cx| ProjectGit::new(dir.to_string_lossy().into_owned(), cx));
+            cx.new(|cx| Explorer::new(git, window, cx))
+        })
+        .unwrap()
+    });
+    let sub = monocode_core::files::join_path(&dir.to_string_lossy(), "sub");
+    window
+        .update(cx, |explorer, _, cx| {
+            explorer.set_enabled(true, cx);
+            explorer.toggle(&sub, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    std::fs::write(dir.join("sub/new.txt"), "").unwrap();
+    window
+        .update(cx, |explorer, _, cx| explorer.refresh_loaded(cx))
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(cx, |explorer, _, _| {
+            let names: Vec<_> = match explorer.dirs.get(&sub) {
+                Some(Ok(entries)) => entries.iter().map(|e| e.name.as_str()).collect(),
+                other => panic!("{sub} not read: {other:?}"),
+            };
+            assert_eq!(names, ["new.txt"]);
+        })
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
 
 #[test]
 fn typed_folders_resolve_home_relative_and_absolute_paths() {

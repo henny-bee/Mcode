@@ -296,7 +296,8 @@ impl Render for Explorer {
                 .into_any_element();
         }
         let root_open = self.expanded.contains(&self.cwd);
-        let name: SharedString = basename(&self.cwd).to_uppercase().into();
+        // Named from the root as given, so a Windows root shows its whole path.
+        let name: SharedString = basename(&self.git.read(cx).root).to_uppercase().into();
         let root_selected = self.drag_over.as_deref() == Some(self.cwd.as_str());
         let focused = self.focus.contains_focused(window, cx);
         let entity = cx.entity();

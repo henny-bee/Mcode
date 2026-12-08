@@ -18,7 +18,9 @@ fn windows_path(path: &str) -> bool {
         || path.starts_with("//")
 }
 
-fn slash(path: &str) -> String {
+/// A Windows path with `/` separators, the form `list_dir` gives each entry:
+/// `C:\a\b` -> `C:/a/b`. Other paths stay as they are.
+pub fn slash(path: &str) -> String {
     if windows_path(path) || (cfg!(windows) && !path.starts_with('/')) {
         path.replace('\\', "/")
     } else {
