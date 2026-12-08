@@ -5,22 +5,36 @@ use super::*;
 pub(in crate::store) fn project_turns(
     blocks: &[Value],
 ) -> Result<HashMap<usize, crate::session::agent::TurnInfo>, String> {
-    let mut turns = HashMap::new();
-    let mut offset = 0;
-    let mut root_turn = None;
+    let mut turns = TurnProjector::default();
     for block in blocks {
+        turns.push(block)?;
+    }
+    Ok(turns.turns)
+}
+
+/// Builds the turn map one block at a time, so a whole history never has to
+/// be held as parsed JSON to read it.
+#[derive(Default)]
+pub(in crate::store) struct TurnProjector {
+    pub(in crate::store) turns: HashMap<usize, crate::session::agent::TurnInfo>,
+    offset: usize,
+    root_turn: Option<usize>,
+}
+
+impl TurnProjector {
+    pub(in crate::store) fn push(&mut self, block: &Value) -> Result<(), String> {
         let rows = blocks::project(std::slice::from_ref(block))?;
         if let Some(prompt) = rows.iter().rposition(Row::is_prompt) {
             let model = &block["turnModel"];
             let duration = block["durationMs"].as_u64();
             let started_at = turn_start(block);
-            let turn = offset + prompt + 1;
+            let turn = self.offset + prompt + 1;
             if started_at.is_some() {
-                root_turn = Some(turn);
+                self.root_turn = Some(turn);
             }
             let joined_turn =
                 (block["role"] == "user" && block["sentAt"].is_number() && started_at.is_none())
-                    .then_some(root_turn)
+                    .then_some(self.root_turn)
                     .flatten();
             let metrics = block
                 .get("turnMetrics")
@@ -33,8 +47,8 @@ pub(in crate::store) fn project_turns(
                 || block["providerTurnId"].is_string()
                 || joined_turn.is_some()
             {
-                turns.insert(
-                    offset + prompt + 1,
+                self.turns.insert(
+                    turn,
                     crate::session::agent::TurnInfo {
                         joined_turn,
                         provider_turn_id: block["providerTurnId"].as_str().map(str::to_owned),
@@ -51,9 +65,9 @@ pub(in crate::store) fn project_turns(
                 );
             }
         }
-        offset += rows.len();
+        self.offset += rows.len();
+        Ok(())
     }
-    Ok(turns)
 }
 
 impl Store {
@@ -199,6 +213,51 @@ impl Store {
             ))?;
             parse(&raw)
         }
+    }
+
+    /// The same blocks as `shared_blocks`, handed over one at a time. A stored
+    /// history is parsed block by block, so only one is held as JSON at once.
+    pub(in crate::store) fn for_each_shared_block(
+        &self,
+        id: i64,
+        mut each: impl FnMut(&Value) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let original = self.persisted_session_id(id)?;
+        if let Some(from) = self.shared_window(id, &original)? {
+            let mut query = sql(self.conn.prepare(
+                "SELECT block_json FROM mono_blocks WHERE session_id=?1 AND seq>=?2 ORDER BY seq",
+            ))?;
+            let mut records = sql(query.query(params![original, from]))?;
+            while let Some(record) = sql(records.next())? {
+                each(&parse(&sql(record.get::<_, String>(0))?)?)?;
+            }
+            return Ok(());
+        }
+        let raw: String = sql(self.conn.query_row(
+            "SELECT blocks_json FROM sessions WHERE id=?1",
+            [original],
+            |r| r.get(0),
+        ))?;
+        struct Each<F>(F);
+        impl<'de, F: FnMut(&Value) -> Result<(), String>> serde::de::Visitor<'de> for Each<F> {
+            type Value = ();
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list of blocks")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                mut self,
+                mut seq: A,
+            ) -> Result<(), A::Error> {
+                while let Some(block) = seq.next_element::<Value>()? {
+                    (self.0)(&block).map_err(serde::de::Error::custom)?;
+                }
+                Ok(())
+            }
+        }
+        let mut blocks = serde_json::Deserializer::from_str(&raw);
+        serde::Deserializer::deserialize_seq(&mut blocks, Each(&mut each))
+            .and_then(|()| blocks.end())
+            .map_err(|e| e.to_string())
     }
 
     pub(in crate::store) fn shared_load(&self, id: i64) -> Result<Transcript, String> {

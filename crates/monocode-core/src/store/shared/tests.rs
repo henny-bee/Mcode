@@ -304,6 +304,14 @@ fn writes_are_visible_in_desktop_tables_and_preserve_rich_history() {
         .unwrap();
     let blocks = store.shared_blocks(id).unwrap();
     assert_eq!(blocks[6]["text"], "New reply continued");
+    let mut each = Vec::new();
+    store
+        .for_each_shared_block(id, |block| {
+            each.push(block.clone());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(each, blocks);
     assert_eq!(&blocks[..5], original.as_array().unwrap());
     store.title(id, "Renamed").unwrap();
     store.set_pinned(&[id], true).unwrap();

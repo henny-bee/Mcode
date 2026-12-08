@@ -101,9 +101,10 @@ impl Store {
         settings.account.id = account.unwrap_or_else(|| crate::session::profile::DEFAULT.into());
         // Desktop blocks are authoritative. Native-only legacy metadata remains
         // available, but cannot override a saved desktop turn's identity/time.
-        let blocks = self.shared_blocks(id)?;
-        settings.operator_enabled |= blocks.iter().any(|block| {
-            block["role"] == "user"
+        let mut turns = super::turns::TurnProjector::default();
+        let mut operator = false;
+        self.for_each_shared_block(id, |block| {
+            operator |= block["role"] == "user"
                 && block["draft"] != true
                 && block["internal"] != true
                 && (block["monocode"] == true
@@ -113,9 +114,11 @@ impl Store {
                             command,
                         )
                         .is_some()
-                    }))
-        });
-        for (turn, source) in project_turns(&blocks)? {
+                    }));
+            turns.push(block)
+        })?;
+        settings.operator_enabled |= operator;
+        for (turn, source) in turns.turns {
             let info = settings.turns.entry(turn).or_default();
             if !source.provider.is_empty() {
                 info.provider = source.provider;
