@@ -54,10 +54,16 @@ impl Shell {
         const INACTIVE_COUNT: usize = 8;
         const INACTIVE_BYTES: usize = 32 * 1024 * 1024;
         let preview = self.session_preview.as_ref().map(|p| p.id);
+        let open: HashSet<i64> = self.workspace.open_sessions().into_iter().collect();
         for view in self.sessions.values() {
             let id = view.read(cx).summary.id;
             if !shown.contains(&id) && preview != Some(id) {
-                view.update(cx, |chat, cx| chat.release_completion_files(cx));
+                view.update(cx, |chat, cx| {
+                    chat.release_completion_files(cx);
+                    if !open.contains(&id) {
+                        chat.release_claude_terminal();
+                    }
+                });
             }
         }
         let mut inactive: Vec<_> = self
