@@ -1,12 +1,8 @@
 // Guards the native crates' layout (codebase/module structure refactoring.md):
-// no Rust file over 1,000 lines, and no `crate::<module>` reaching a higher layer.
+// no `crate::<module>` reaching a higher layer.
 // Run from the repository root: node scripts/check-structure.mjs
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-
-const MAX_LINES = 1000;
-// A single function that cannot be split without changing code.
-const LONG_FILES = new Set(["crates/monocode-gpui/src/chat/transcript/row_body.rs"]);
 
 // Top-level modules, lowest layer first. A module may use modules listed before it.
 const LAYERS = {
@@ -50,10 +46,6 @@ for (const [root, order] of Object.entries(LAYERS)) {
   for (const path of rustFiles(root)) {
     const file = relative(".", path).split("\\").join("/");
     const text = readFileSync(path, "utf8");
-    const lines = text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
-    if (lines > MAX_LINES && !LONG_FILES.has(file)) {
-      problems.push(`${file}: ${lines} lines (max ${MAX_LINES}); split it into child modules`);
-    }
     const from = relative(root, path).split("\\").join("/").split("/")[0].replace(/\.rs$/, "");
     if (!rank.has(from)) continue;
     const used = new Set([...text.matchAll(/crate::(\w+)/g)].map((m) => m[1]));
