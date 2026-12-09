@@ -164,6 +164,9 @@ MONOCODE_NATIVE_DATA_DIR=/tmp/monocode-native-lab npm run native:dev -- --fixtur
 Fixtures are refused with production data. Use a fresh temporary directory when
 you want an empty fixture store.
 
+See [memory on Windows](memory.md) for how to measure memory use and the latest
+recorded results.
+
 ## Contributing
 
 See [architecture](migration.md) for the crate boundaries and renderer patches,

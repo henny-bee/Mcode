@@ -34,6 +34,8 @@ const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 const BACKDROP_MAX_SIGMA: f32 = 96.;
 /// Backdrop scratch textures unused this long are released.
 const BACKDROP_SCRATCH_IDLE: Duration = Duration::from_secs(10);
+/// Instance buffers and path textures shrink after being oversized this long.
+const SHRINK_AFTER: Duration = Duration::from_secs(10);
 
 pub(crate) struct FontInfo {
     pub gamma_ratios: [f32; 4],
@@ -81,14 +83,62 @@ struct DirectXResources {
     render_target: Option<ID3D11Texture2D>,
     render_target_view: Option<ID3D11RenderTargetView>,
 
-    // Path intermediate textures (with MSAA)
-    path_intermediate_texture: ID3D11Texture2D,
-    path_intermediate_srv: Option<ID3D11ShaderResourceView>,
-    path_intermediate_msaa_texture: ID3D11Texture2D,
-    path_intermediate_msaa_view: Option<ID3D11RenderTargetView>,
+    /// Created on the first batch of paths.
+    paths: Option<PathTextures>,
 
     // Cached viewport
     viewport: D3D11_VIEWPORT,
+}
+
+/// Monocode: the MSAA target paths are rasterized into and its resolved copy,
+/// sized to the area a batch of paths covers rather than the window. A
+/// window-sized 4x MSAA target is about 55 MB at 2560x1392, and AMD
+/// integrated GPUs keep it in the process's own memory; paths here are mostly
+/// small shapes such as tab shadows.
+struct PathTextures {
+    width: u32,
+    height: u32,
+    msaa: ID3D11Texture2D,
+    msaa_view: Option<ID3D11RenderTargetView>,
+    resolved: ID3D11Texture2D,
+    resolved_srv: Option<ID3D11ShaderResourceView>,
+    oversized: Oversized,
+}
+
+impl PathTextures {
+    fn new(device: &ID3D11Device, width: u32, height: u32) -> Result<Self> {
+        let (resolved, resolved_srv) = create_path_intermediate_texture(device, width, height)?;
+        let (msaa, msaa_view) =
+            create_path_intermediate_msaa_texture_and_view(device, width, height)?;
+        Ok(Self {
+            width,
+            height,
+            msaa,
+            msaa_view,
+            resolved,
+            resolved_srv,
+            oversized: Oversized::default(),
+        })
+    }
+}
+
+/// Monocode: tracks how long a GPU resource has been far larger than the
+/// frames drawn with it need, so it can shrink after a spike (a large diff,
+/// a full-window graph) instead of keeping its peak size for good.
+#[derive(Default)]
+struct Oversized(Option<Instant>);
+
+impl Oversized {
+    /// Whether to shrink now: `capacity` has been over four times `needed`
+    /// for [`SHRINK_AFTER`].
+    fn due(&mut self, needed: usize, capacity: usize) -> bool {
+        if needed.saturating_mul(4) > capacity {
+            self.0 = None;
+            return false;
+        }
+        let since = *self.0.get_or_insert_with(Instant::now);
+        since.elapsed() >= SHRINK_AFTER
+    }
 }
 
 struct DirectXRenderPipelines {
@@ -413,8 +463,10 @@ impl DirectXRenderer {
                 PrimitiveBatch::Quads(range) => self.draw_quads_over_backdrops(scene, range),
                 PrimitiveBatch::Paths(range) => {
                     let paths = &scene.paths[range];
-                    self.draw_paths_to_intermediate(paths)?;
-                    self.draw_paths_from_intermediate(paths)
+                    match self.draw_paths_to_intermediate(paths)? {
+                        Some(origin) => self.draw_paths_from_intermediate(paths, origin),
+                        None => Ok(()),
+                    }
                 }
                 PrimitiveBatch::Underlines(range) => self.draw_underlines(range.start, range.len()),
                 PrimitiveBatch::MonochromeSprites { texture_id, range } => {
@@ -820,24 +872,80 @@ impl DirectXRenderer {
         Ok(())
     }
 
-    fn draw_paths_to_intermediate(&mut self, paths: &[Path<ScaledPixels>]) -> Result<()> {
-        if paths.is_empty() {
-            return Ok(());
-        }
-
+    /// Rasterizes `paths` with MSAA into the path textures and resolves them.
+    /// Returns where the textures' top-left corner sits in the window, or
+    /// `None` when no path is inside the window.
+    fn draw_paths_to_intermediate(
+        &mut self,
+        paths: &[Path<ScaledPixels>],
+    ) -> Result<Option<[f32; 2]>> {
+        let Some(first) = paths.first() else {
+            return Ok(None);
+        };
         let devices = self.devices.as_ref().context("devices missing")?;
-        let resources = self.resources.as_ref().context("resources missing")?;
-        // Clear intermediate MSAA texture
+        let resources = self.resources.as_mut().context("resources missing")?;
+        let area = paths
+            .iter()
+            .skip(1)
+            .fold(first.clipped_bounds(), |area, path| {
+                area.union(&path.clipped_bounds())
+            });
+        let left = area.origin.x.0.floor().max(0.);
+        let top = area.origin.y.0.floor().max(0.);
+        let right = (area.origin.x.0 + area.size.width.0)
+            .ceil()
+            .min(resources.viewport.Width);
+        let bottom = (area.origin.y.0 + area.size.height.0)
+            .ceil()
+            .min(resources.viewport.Height);
+        if right - left < 1. || bottom - top < 1. {
+            return Ok(None);
+        }
+        let (width, height) = ((right - left) as u32, (bottom - top) as u32);
+        let size = match &mut resources.paths {
+            None => Some((width, height)),
+            Some(textures) if textures.width < width || textures.height < height => {
+                Some((textures.width.max(width), textures.height.max(height)))
+            }
+            Some(textures) => {
+                let capacity = textures.width as usize * textures.height as usize;
+                let needed = width as usize * height as usize;
+                textures
+                    .oversized
+                    .due(needed, capacity)
+                    .then_some((width, height))
+            }
+        };
+        if let Some((width, height)) = size {
+            resources.paths = None;
+            // Rounded up, so a shape that moves or grows a little reuses them.
+            resources.paths = Some(PathTextures::new(
+                &devices.device,
+                width.next_multiple_of(64),
+                height.next_multiple_of(64),
+            )?);
+        }
+        let resources = &*resources;
+        let textures = resources
+            .paths
+            .as_ref()
+            .expect("just ensured the path textures");
         unsafe {
-            devices.device_context.ClearRenderTargetView(
-                resources.path_intermediate_msaa_view.as_ref().unwrap(),
-                &[0.0; 4],
-            );
-            // Set intermediate MSAA texture as render target
-            devices.device_context.OMSetRenderTargets(
-                Some(slice::from_ref(&resources.path_intermediate_msaa_view)),
-                None,
-            );
+            devices
+                .device_context
+                .ClearRenderTargetView(textures.msaa_view.as_ref().unwrap(), &[0.0; 4]);
+            devices
+                .device_context
+                .OMSetRenderTargets(Some(slice::from_ref(&textures.msaa_view)), None);
+            // The window's viewport shifted, so the vertex shader's window
+            // positions land at `(left, top)` less inside the textures.
+            devices
+                .device_context
+                .RSSetViewports(Some(&[D3D11_VIEWPORT {
+                    TopLeftX: -left,
+                    TopLeftY: -top,
+                    ..resources.viewport
+                }]));
         }
 
         // Collect all vertices and sprites for a single draw call
@@ -868,9 +976,9 @@ impl DirectXRenderer {
         // Resolve MSAA to non-MSAA intermediate texture
         unsafe {
             devices.device_context.ResolveSubresource(
-                &resources.path_intermediate_texture,
+                &textures.resolved,
                 0,
-                &resources.path_intermediate_msaa_texture,
+                &textures.msaa,
                 0,
                 RENDER_TARGET_FORMAT,
             );
@@ -878,14 +986,32 @@ impl DirectXRenderer {
             devices
                 .device_context
                 .OMSetRenderTargets(Some(slice::from_ref(&resources.render_target_view)), None);
+            devices
+                .device_context
+                .RSSetViewports(Some(slice::from_ref(&resources.viewport)));
         }
 
-        Ok(())
+        Ok(Some([left, top]))
     }
 
-    fn draw_paths_from_intermediate(&mut self, paths: &[Path<ScaledPixels>]) -> Result<()> {
+    /// Copies `paths` out of the path textures, whose top-left corner sits at
+    /// `texture_origin` in the window.
+    fn draw_paths_from_intermediate(
+        &mut self,
+        paths: &[Path<ScaledPixels>],
+        texture_origin: [f32; 2],
+    ) -> Result<()> {
         let Some(first_path) = paths.first() else {
             return Ok(());
+        };
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_ref().context("resources missing")?;
+        let textures = resources.paths.as_ref().context("path textures missing")?;
+        let texture_size = [textures.width as f32, textures.height as f32];
+        let sprite = |bounds| PathSprite {
+            bounds,
+            texture_origin,
+            texture_size,
         };
 
         // When copying paths from the intermediate texture to the drawable,
@@ -898,20 +1024,16 @@ impl DirectXRenderer {
         let sprites = if paths.last().unwrap().order == first_path.order {
             paths
                 .iter()
-                .map(|path| PathSprite {
-                    bounds: path.clipped_bounds(),
-                })
+                .map(|path| sprite(path.clipped_bounds()))
                 .collect::<Vec<_>>()
         } else {
             let mut bounds = first_path.clipped_bounds();
             for path in paths.iter().skip(1) {
                 bounds = bounds.union(&path.clipped_bounds());
             }
-            vec![PathSprite { bounds }]
+            vec![sprite(bounds)]
         };
 
-        let devices = self.devices.as_ref().context("devices missing")?;
-        let resources = self.resources.as_ref().context("resources missing")?;
         self.pipelines.path_sprite_pipeline.update_buffer(
             &devices.device,
             &devices.device_context,
@@ -921,7 +1043,7 @@ impl DirectXRenderer {
         // Draw the sprites with the path texture
         self.pipelines.path_sprite_pipeline.draw_with_texture(
             &devices.device_context,
-            slice::from_ref(&resources.path_intermediate_srv),
+            slice::from_ref(&textures.resolved_srv),
             slice::from_ref(&self.globals.sampler),
             sprites.len() as u32,
         )
@@ -1097,25 +1219,15 @@ impl DirectXResources {
             )?
         };
 
-        let (
-            render_target,
-            render_target_view,
-            path_intermediate_texture,
-            path_intermediate_srv,
-            path_intermediate_msaa_texture,
-            path_intermediate_msaa_view,
-            viewport,
-        ) = create_resources(devices, &swap_chain, width, height)?;
+        let (render_target, render_target_view, viewport) =
+            create_resources(devices, &swap_chain, width, height)?;
         set_rasterizer_state(&devices.device, &devices.device_context)?;
 
         Ok(Self {
             swap_chain,
             render_target: Some(render_target),
             render_target_view,
-            path_intermediate_texture,
-            path_intermediate_msaa_texture,
-            path_intermediate_msaa_view,
-            path_intermediate_srv,
+            paths: None,
             viewport,
         })
     }
@@ -1127,21 +1239,12 @@ impl DirectXResources {
         width: u32,
         height: u32,
     ) -> Result<()> {
-        let (
-            render_target,
-            render_target_view,
-            path_intermediate_texture,
-            path_intermediate_srv,
-            path_intermediate_msaa_texture,
-            path_intermediate_msaa_view,
-            viewport,
-        ) = create_resources(devices, &self.swap_chain, width, height)?;
+        let (render_target, render_target_view, viewport) =
+            create_resources(devices, &self.swap_chain, width, height)?;
         self.render_target = Some(render_target);
         self.render_target_view = render_target_view;
-        self.path_intermediate_texture = path_intermediate_texture;
-        self.path_intermediate_msaa_texture = path_intermediate_msaa_texture;
-        self.path_intermediate_msaa_view = path_intermediate_msaa_view;
-        self.path_intermediate_srv = path_intermediate_srv;
+        // Sized for the old window; the next paths make them again.
+        self.paths = None;
         self.viewport = viewport;
         Ok(())
     }
@@ -1425,6 +1528,9 @@ struct PipelineState<T> {
     fragment: ID3D11PixelShader,
     buffer: ID3D11Buffer,
     buffer_size: usize,
+    /// The size it starts at and never shrinks below.
+    min_buffer_size: usize,
+    oversized: Oversized,
     view: Option<ID3D11ShaderResourceView>,
     blend_state: ID3D11BlendState,
     _marker: std::marker::PhantomData<T>,
@@ -1455,6 +1561,8 @@ impl<T> PipelineState<T> {
             fragment,
             buffer,
             buffer_size,
+            min_buffer_size: buffer_size,
+            oversized: Oversized::default(),
             view,
             blend_state,
             _marker: std::marker::PhantomData,
@@ -1467,7 +1575,11 @@ impl<T> PipelineState<T> {
         device_context: &ID3D11DeviceContext,
         data: &[T],
     ) -> Result<()> {
-        if self.buffer_size < data.len() {
+        // A dynamic buffer costs the driver several times its size, so one
+        // huge frame shouldn't set its size for the rest of the session.
+        let shrink = self.buffer_size > self.min_buffer_size
+            && self.oversized.due(data.len(), self.buffer_size);
+        if self.buffer_size < data.len() || shrink {
             let element_size = std::mem::size_of::<T>();
             let required_size = std::mem::size_of_val(data);
             anyhow::ensure!(
@@ -1478,6 +1590,7 @@ impl<T> PipelineState<T> {
             let new_buffer_size = data
                 .len()
                 .next_power_of_two()
+                .max(self.min_buffer_size)
                 .min(MAX_INSTANCE_BUFFER_SIZE / element_size);
             log::debug!(
                 "Updating {} buffer size from {} to {}",
@@ -1490,6 +1603,7 @@ impl<T> PipelineState<T> {
             self.buffer = buffer;
             self.view = view;
             self.buffer_size = new_buffer_size;
+            self.oversized = Oversized::default();
         }
         update_buffer(device_context, &self.buffer, data)
     }
@@ -1613,6 +1727,9 @@ struct PathRasterizationSprite {
 #[repr(C)]
 struct PathSprite {
     bounds: Bounds<ScaledPixels>,
+    /// Where the path textures' top-left corner sits in the window.
+    texture_origin: [f32; 2],
+    texture_size: [f32; 2],
 }
 
 impl Drop for DirectXRenderer {
@@ -1695,18 +1812,10 @@ fn create_resources(
 ) -> Result<(
     ID3D11Texture2D,
     Option<ID3D11RenderTargetView>,
-    ID3D11Texture2D,
-    Option<ID3D11ShaderResourceView>,
-    ID3D11Texture2D,
-    Option<ID3D11RenderTargetView>,
     D3D11_VIEWPORT,
 )> {
     let (render_target, render_target_view) =
         create_render_target_and_its_view(swap_chain, &devices.device)?;
-    let (path_intermediate_texture, path_intermediate_srv) =
-        create_path_intermediate_texture(&devices.device, width, height)?;
-    let (path_intermediate_msaa_texture, path_intermediate_msaa_view) =
-        create_path_intermediate_msaa_texture_and_view(&devices.device, width, height)?;
     let viewport = D3D11_VIEWPORT {
         TopLeftX: 0.0,
         TopLeftY: 0.0,
@@ -1715,15 +1824,7 @@ fn create_resources(
         MinDepth: 0.0,
         MaxDepth: 1.0,
     };
-    Ok((
-        render_target,
-        render_target_view,
-        path_intermediate_texture,
-        path_intermediate_srv,
-        path_intermediate_msaa_texture,
-        path_intermediate_msaa_view,
-        viewport,
-    ))
+    Ok((render_target, render_target_view, viewport))
 }
 
 #[inline]
@@ -2026,7 +2127,10 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
     Ok(())
 }
 
-const BUFFER_COUNT: usize = 3;
+// Monocode: two, the flip model's minimum. Each buffer is a window-sized
+// texture (14 MB at 2560x1392), and a UI that redraws on change doesn't
+// queue frames deep enough to need a third.
+const BUFFER_COUNT: usize = 2;
 
 pub(crate) mod shader_resources {
     use anyhow::Result;
