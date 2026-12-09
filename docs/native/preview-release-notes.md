@@ -49,7 +49,7 @@ This change requires a separately distributed phone companion update; installing
 
 - **`MONOCODE_FRAME_LOG`** provides opt-in frame counts, draw times, main-thread CPU on macOS, view reuse, redraw origins, transcript measurement time, and text-shaping counts. **`scripts/perf/frame-run.sh`** runs repeatable scripted streaming or scrolling captures with isolated development data and optional stack profiling. See the [performance guide](https://github.com/hardbeat920/monocode/blob/native-v0.16.0-preview.14/scripts/perf/README.md).
 - Regression coverage was added or updated for Claude replay and credential handling, graceful provider shutdown, sign-in cancellation, terminal placement/splitting/drag-out/close confirmation, new-session defaults, pinned tabs, composer focus and layout, sidebar navigation and peeking, frame-demand recovery, and offline phone composition. Process-escalation fixtures tolerate delayed group exit, and logger setup is included in test builds for strict Clippy.
-- The root README now separates Native and Tauri downloads and refreshes its screenshot and image links. The [complete change audit](https://github.com/hardbeat920/monocode/blob/native-v0.16.0-preview.14/docs/native/preview-14-change-audit.md) records every commit since preview 13, merged contributions, and the parallel React/Tauri Claude usage fixes.
+- The root README now separates Native and Tauri downloads and refreshes its screenshot and image links.
 
 Thanks to @keyCat and @Kaloyanes for their contributions since preview 13.
 
