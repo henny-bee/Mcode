@@ -236,6 +236,7 @@ impl TranscriptView {
             fold_work: true,
             search_match: None,
             highlights: HashMap::new(),
+            code_scrolls: HashMap::new(),
             highlighting: HashSet::new(),
             highlight_queue: VecDeque::new(),
             highlight_active: false,

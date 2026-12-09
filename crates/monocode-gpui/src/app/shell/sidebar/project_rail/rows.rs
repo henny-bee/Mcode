@@ -340,13 +340,7 @@ impl Shell {
             .get(&path)
             .and_then(Option::as_ref)
             .cloned();
-        let appearance = self.appearance(&path);
-        let seed = crate::ui::project_badge::project_name(&path);
-        let mark = if appearance.logo.is_some() {
-            self.project_mark(&path, 16.)
-        } else {
-            crate::ui::project_badge::project_icon(&appearance, &seed, 12.)
-        };
+        let mark = self.project_rail_mark(&path);
         let button = div()
             .id(("rail-project-button", ix))
             .debug_selector(move || format!("rail-project-button-{ix}"))
@@ -367,8 +361,8 @@ impl Shell {
             .text_size(px(14.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(content(1.))
+            // Only open sessions are filled; the shown project is just brighter.
             .opacity(if selected { 1. } else { 0.65 })
-            .when(selected, |d| d.bg(content(0.1)))
             .hover(|s| s.bg(content(0.08)).opacity(1.))
             .child(
                 div()

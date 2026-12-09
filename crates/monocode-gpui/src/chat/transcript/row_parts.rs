@@ -73,6 +73,8 @@ impl TranscriptView {
         let key = fence.key;
         let code = fence.code.clone();
         let copied = self.copied == Some(key);
+        // Each list row of a long block shares one offset, so the block scrolls as one.
+        let scroll = (!(first && last)).then(|| self.code_scrolls.entry(key).or_default().clone());
         let file_link = fence.path.as_ref().map(|raw| {
             let (path, location) =
                 crate::ui::files::file_location(raw, self.file_link_base.as_deref().unwrap_or(""));
@@ -194,27 +196,31 @@ impl TranscriptView {
                 div()
                     .id(("code-scroll", ix))
                     .overflow_x_scroll()
+                    .when_some(scroll, |d, scroll| d.track_scroll(&scroll))
                     .w_full()
                     .py(px(10.))
                     .pr_2()
                     .when(first && !fence.label.is_empty(), |d| {
                         d.border_t_1().border_color(content(0.1))
                     })
-                    .child(markdown::selection::code_lines_selected(
-                        &fence,
-                        lines,
-                        self.highlights.get(&key).and_then(|v| v.as_deref()),
-                        self.search_match.as_ref().map_or("", |(_, q)| q.as_str()),
-                        self.search_match
-                            .as_ref()
-                            .is_some_and(|(start, _)| *start == self.rows[ix].key.0),
-                        self.text_selection(
-                            self.rows[ix].key,
-                            self.messages[self.rows[ix].message].start,
-                            self.messages[self.rows[ix].message].role == "assistant",
-                            cx,
-                        ),
-                    )),
+                    .child(
+                        markdown::selection::code_lines_selected(
+                            &fence,
+                            lines.clone(),
+                            self.highlights.get(&key).and_then(|v| v.as_deref()),
+                            self.search_match.as_ref().map_or("", |(_, q)| q.as_str()),
+                            self.search_match
+                                .as_ref()
+                                .is_some_and(|(start, _)| *start == self.rows[ix].key.0),
+                            self.text_selection(
+                                self.rows[ix].key,
+                                self.messages[self.rows[ix].message].start,
+                                self.messages[self.rows[ix].message].role == "assistant",
+                                cx,
+                            ),
+                        )
+                        .debug_selector(move || format!("code-lines-{}", lines.start)),
+                    ),
             )
             .into_any_element()
     }

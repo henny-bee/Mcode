@@ -232,6 +232,8 @@ const STRIP_PAD: f32 = STRIP_LEAD + STRIP_TRAIL;
 const SELECTED_TAB_MIN_WIDTH: f32 = 112.;
 /// Narrower tabs drop their close button.
 const TAB_CLOSE_MIN_WIDTH: f32 = 72.;
+/// The shared Original-layout bar shows a tab's project icon from this width.
+const TAB_PROJECT_MIN_WIDTH: f32 = 112.;
 /// The new-tab button and its leading margin.
 const STRIP_NEW_TAB: f32 = TAB_PLATE_HEIGHT + 2. + NEW_TAB_MODEL_WIDTH + 2.;
 /// The model chevron after the new-tab button, one strip gap further on.
