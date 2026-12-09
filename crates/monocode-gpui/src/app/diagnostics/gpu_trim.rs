@@ -72,6 +72,8 @@ fn release_pages() {
     use std::ffi::c_void;
     unsafe extern "system" {
         fn GetCurrentProcess() -> *mut c_void;
+        fn GetProcessHeap() -> *mut c_void;
+        fn HeapCompact(heap: *mut c_void, flags: u32) -> usize;
         fn SetProcessWorkingSetSizeEx(
             process: *mut c_void,
             min: usize,
@@ -79,8 +81,12 @@ fn release_pages() {
             flags: u32,
         ) -> i32;
     }
-    // (SIZE_T)-1 for both sizes asks Windows to remove every page it can.
     unsafe {
+        // Rust's allocator uses the process heap; compacting it decommits
+        // the free blocks a busy stretch left behind, instead of keeping
+        // them committed until the next busy stretch.
+        HeapCompact(GetProcessHeap(), 0);
+        // (SIZE_T)-1 for both sizes asks Windows to remove every page it can.
         SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0);
     }
 }
