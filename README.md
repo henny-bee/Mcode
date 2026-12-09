@@ -135,6 +135,7 @@ The program file (`monocode-gpui`), the code folders and the data folders keep t
 - [Native guide](docs/native/README.md): data paths, development builds, fixtures and checks
 - [Agent access with /operator](docs/agent-access.md)
 - [Remote sessions, experimental](docs/remote-access.md)
+- [Jira Cloud inbox](docs/jira.md): connect Jira and work from its tickets
 - [Changelog](CHANGELOG.md)
 
 The mobile companion app, from Monocode, is a separate Expo project in [`mobile/`](mobile/README.md).
