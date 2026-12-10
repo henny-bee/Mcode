@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
@@ -65,6 +65,28 @@ type Connection = {
   command: <T>(method: string, params?: object, id?: string) => Promise<T>;
 };
 const Context = createContext<Connection | null>(null);
+
+/** Asks before pairing with the desktop a code names: a code could be
+ *  anyone's, as in a shared screenshot, and the phone sends that desktop
+ *  what you type and attach. */
+function confirmDesktop(name: unknown) {
+  const desktop =
+    typeof name === "string" && name.trim()
+      ? name.trim().slice(0, 80)
+      : "this desktop";
+  return new Promise<boolean>((resolve) =>
+    Alert.alert(
+      `Connect to ${desktop}?`,
+      "This phone will send it what you type and attach. Only connect to a desktop you use.",
+      [
+        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+        { text: "Connect", onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    ),
+  );
+}
+
 export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(true);
   const [pairing, setPairing] = useState<Pairing | null>(null);
@@ -175,6 +197,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       const invitation = parseInvitation(text);
+      if (!(await confirmDesktop(invitation.name))) return;
       const existing = await SecureStore.getItemAsync(IDENTITY);
       const identity = existing
         ? (JSON.parse(existing) as Identity)
