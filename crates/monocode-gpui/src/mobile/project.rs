@@ -78,6 +78,16 @@ fn project_name(path: &str) -> String {
 /// A path a phone named under a working copy, refused when it resolves outside
 /// it, through `..`, an absolute path or a symlink alike.
 pub(crate) fn inside_root(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    // A drive, UNC share or root would replace the root in `join`, and
+    // resolving a share contacts its host before the check below can refuse it.
+    if Path::new(relative).components().any(|part| {
+        matches!(
+            part,
+            std::path::Component::Prefix(_) | std::path::Component::RootDir
+        )
+    }) {
+        return Err("That is outside the project".into());
+    }
     let root = root
         .canonicalize()
         .map_err(|_| "Project folder is unavailable".to_string())?;
