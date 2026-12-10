@@ -453,9 +453,14 @@ fn path_at<T>(
             return None;
         }
         let text: String = cells.iter().map(|(_, c)| c).collect();
-        let named = text.split(':').next().unwrap_or_default();
-        // A word without `/` or `.` stays text, even when `cwd/src` exists.
-        if !(named.contains('/') || named.contains('.')) || text.contains("://") {
+        // A drive's colon isn't a location's: `C:\src\a.rs:12` names `\src\a.rs`.
+        let body = match text.as_bytes() {
+            [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic() => &text[2..],
+            _ => text.as_str(),
+        };
+        let named = body.split(':').next().unwrap_or_default();
+        // A word without a separator or `.` stays text, even when `cwd/src` exists.
+        if !named.contains(['/', '\\', '.']) || text.contains("://") {
             return None;
         }
         let (path, location) =
