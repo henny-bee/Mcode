@@ -178,8 +178,11 @@ impl SettingsView {
             } else {
                 ("Allow through the firewall", "your password")
             };
+            // The rule takes any address on every network, so phones away
+            // from home can use a forwarded port, a VPN or IPv6.
             let mut description = if on {
-                "Phones on your network can get through.".to_owned()
+                "Any device that can reach this desktop can try. Only paired phones get in."
+                    .to_owned()
             } else {
                 format!("The firewall blocks phones. Turning this on asks for {ask}.")
             };
