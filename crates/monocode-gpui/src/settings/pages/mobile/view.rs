@@ -424,7 +424,7 @@ impl SettingsView {
         let addresses = status
             .addresses
             .iter()
-            .map(|a| format!("{}:{}", a.host, a.port))
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
         page.push(

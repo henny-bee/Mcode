@@ -319,10 +319,7 @@ const POOL_SIZE: usize = 4;
 const POOL_IDLE: Duration = Duration::from_secs(20);
 
 fn pool_key(identity: &Identity, pin: &str, addresses: &[Address]) -> String {
-    let addresses: Vec<String> = addresses
-        .iter()
-        .map(|address| format!("{}:{}", address.host, address.port))
-        .collect();
+    let addresses: Vec<String> = addresses.iter().map(ToString::to_string).collect();
     format!(
         "{}|{}|{}",
         pin.to_lowercase(),

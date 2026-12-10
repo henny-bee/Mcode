@@ -112,6 +112,17 @@ impl Address {
         Ok(url)
     }
 }
+/// `host:port`, with an IPv6 host in brackets as [`Address::parse`] reads it:
+/// `fd89::1` and 38416 -> `[fd89::1]:38416`.
+impl std::fmt::Display for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.host.contains(':') {
+            write!(f, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
+    }
+}
 fn url_parts(value: &str) -> LinkResult<Address> {
     let value = value.trim();
     if value.is_empty()
@@ -238,6 +249,21 @@ mod tests {
             "host?token=abc",
         ] {
             assert!(Address::parse(value).is_err(), "{value}");
+        }
+    }
+    #[test]
+    fn a_shown_address_parses_back_to_itself() {
+        for (host, shown) in [
+            ("192.168.178.109", "192.168.178.109:38416"),
+            ("fd89:835:f90b:0::1", "[fd89:835:f90b:0::1]:38416"),
+            ("desk.example", "desk.example:38416"),
+        ] {
+            let address = Address {
+                host: host.into(),
+                port: PORT,
+            };
+            assert_eq!(address.to_string(), shown);
+            assert_eq!(Address::parse(shown).unwrap(), address);
         }
     }
 }
