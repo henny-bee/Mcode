@@ -181,8 +181,14 @@ impl Conversation {
                 }
             }
         }
+        // As the access menu does, without making it the desktop's default:
+        // that stays for the person at the desktop to pick.
         if let Some(access) = access {
-            self.menu_choice(&format!("access:{}", access.id()), cx);
+            self.settings.access = access;
+            if self.settings.plan {
+                self.toggle_mode("plan", cx);
+            }
+            self.save_settings(cx);
         }
         cx.emit(SessionChanged);
         cx.notify();
