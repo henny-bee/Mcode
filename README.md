@@ -4,7 +4,8 @@
   <strong>A desktop app for your coding agents, based on Monocode.</strong>
 </p>
 
-<img width="2558" height="1380" alt="image" src="https://github.com/user-attachments/assets/6a96ede0-b580-4424-a743-09ea06e34793" />
+<img width="2558" height="1380" alt="737193732-6a96ede0-b580-4424-a743-09ea06e34793" src="https://github.com/user-attachments/assets/cdccb96a-635c-4f5a-bbcf-c907e88f8ee0" />
+
 
 
 MCode is a desktop app for the agent CLIs you already use: Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, Hermes Agent and Devin. If one is installed and logged in, MCode can run it. Every tab is a session, and the composer is its input. MCode does not sell tokens; each agent keeps using your own login.
