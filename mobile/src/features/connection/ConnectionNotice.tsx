@@ -1,3 +1,4 @@
+import { router } from "expo-router";
 import { useEffect } from "react";
 import { Text, View } from "react-native";
 import Animated, {
@@ -13,6 +14,7 @@ import { LiquidView } from "@/ui/LiquidView";
 import { withAlpha, themedStyles, useColors } from "@/ui/theme";
 
 import { useConnection } from "./ConnectionProvider";
+import { UNTRUSTED } from "./nativeLink";
 
 /** The desktop can't be reached: a poll failed and none has since succeeded. */
 export function useOffline() {
@@ -51,19 +53,30 @@ export function ReconnectingStatus() {
   const offline = useOffline();
   const connection = useConnection();
   if (!offline) return null;
+  // Retrying can't get past a desktop that refuses this phone; only a new
+  // pairing code can.
+  const refused = connection.error === UNTRUSTED;
   return (
     // Glass, as the header's buttons are, faintly red.
     <LiquidView
-      accessibilityLabel="Reconnecting to your desktop. Tap to try again now."
+      accessibilityLabel={
+        refused
+          ? "This desktop no longer accepts this phone. Tap to pair again."
+          : "Reconnecting to your desktop. Tap to try again now."
+      }
       // A failed try shows as staying offline.
-      onPress={() => void connection.refresh().catch(() => {})}
+      onPress={() =>
+        refused
+          ? void connection.disconnect().then(() => router.replace("/"))
+          : void connection.refresh().catch(() => {})
+      }
       pressedScale={1.04}
       tintColor={withAlpha(colors.deletions, 0.12)}
       innerStyle={styles.status}
     >
-      <PulsingDot />
+      {refused ? null : <PulsingDot />}
       <Text style={styles.statusLabel} numberOfLines={1}>
-        Reconnecting to desktop
+        {refused ? "Pair this phone again" : "Reconnecting to desktop"}
       </Text>
     </LiquidView>
   );
