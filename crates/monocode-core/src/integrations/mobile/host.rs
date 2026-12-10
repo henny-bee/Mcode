@@ -93,7 +93,9 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: false,
-            open_router: true,
+            // Opening a port to the internet is its own choice, not part of
+            // accepting phones on the same network.
+            open_router: false,
             remote_address: String::new(),
             firewall_open: false,
             devices: Vec::new(),
