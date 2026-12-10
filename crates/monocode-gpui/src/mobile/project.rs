@@ -113,12 +113,21 @@ pub(crate) fn files(root: &Path, relative: &str) -> Result<Value, String> {
     Ok(json!({ "entries": entries }))
 }
 
+/// The longest search a phone gets ranked, in characters.
+const MAX_QUERY: usize = 256;
+
 /// Files whose paths match a phone's search, best first, from the same index
 /// and ranking as the desktop's quick open. The index lists files only.
 pub(crate) fn search(root: &Path, query: &str) -> Result<Value, String> {
     if query.trim().is_empty() {
         return Ok(json!({ "results": [] }));
     }
+    // Ranking reads the query once per file and outlives the request's wait,
+    // so only as much as a path could match is kept.
+    let query = match query.char_indices().nth(MAX_QUERY) {
+        Some((end, _)) => &query[..end],
+        None => query,
+    };
     let files = files::list_project_files(&root.to_string_lossy())?;
     let results: Vec<Value> = composer::rank_files(&files, query, 50)
         .into_iter()
