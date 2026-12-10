@@ -144,6 +144,9 @@ fn map() -> Result<Mapping, String> {
         host,
     })
 }
+/// How long after a failed attempt the router is asked again.
+const RETRY: Duration = Duration::from_secs(300);
+
 // A single manager owns the lease. It finishes removing an old mapping before
 // making another, including when configuration changes during discovery.
 // Router discovery and renewal block, so the manager runs on its own thread.
@@ -156,15 +159,15 @@ pub(super) fn restart(host: &MobileHost) {
         .name("monocode-mobile-router".into())
         .spawn(move || {
             let mut mapping: Option<Mapping> = None;
-            let mut attempted = false;
+            // When to ask the router next, while there is no mapping.
+            let mut ask = Instant::now();
             let mut renewed = Instant::now();
             loop {
                 if !service.router_config() {
                     drop(mapping.take());
-                    attempted = false;
+                    ask = Instant::now();
                     service.router_result(None, "Off".into());
-                } else if !attempted {
-                    attempted = true;
+                } else if mapping.is_none() && Instant::now() >= ask {
                     service.router_result(None, "Asking the router…".into());
                     match map() {
                         // Recheck after blocking router discovery; disabling never
@@ -177,6 +180,9 @@ pub(super) fn restart(host: &MobileHost) {
                         Ok(value) => drop(value),
                         Err(error) => service.router_result(None, error),
                     }
+                    // A router that said no, or wasn't reachable yet, as when
+                    // the app starts before the network, is asked again later.
+                    ask = Instant::now() + RETRY;
                 } else if renewed.elapsed() >= Duration::from_secs(1200) {
                     if let Some(value) = mapping.take() {
                         match value.renew() {
@@ -184,13 +190,10 @@ pub(super) fn restart(host: &MobileHost) {
                                 mapping = Some(value);
                                 renewed = Instant::now();
                             }
+                            // Asked for a new mapping on the next pass.
                             Err(_) => {
                                 drop(value);
-                                service.router_result(
-                                    None,
-                                    "Router mapping expired. Turn router access off and on to retry."
-                                        .into(),
-                                );
+                                ask = Instant::now();
                             }
                         }
                     }
