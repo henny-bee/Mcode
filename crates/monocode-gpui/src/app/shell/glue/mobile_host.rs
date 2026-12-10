@@ -46,6 +46,8 @@ const READ_TURNS: usize = 30;
 const GIT_ACTION_WAIT: Duration = Duration::from_secs(20);
 const MAX_RECEIPTS: usize = 1000;
 const MAX_GIT_JOBS: usize = 100;
+/// Phone git actions running at once; another waits for one to finish.
+const MAX_RUNNING_GIT_JOBS: usize = 4;
 const MAX_MODEL_SETTINGS: usize = 32;
 const MAX_ATTACHMENTS: usize = 10;
 const MAX_MESSAGE: usize = 100_000;
@@ -93,7 +95,7 @@ enum Receipt {
     Done(String, Result<Value, String>),
 }
 struct GitJob {
-    signature: String,
+    signature: u64,
     result: Arc<Mutex<Option<Result<Value, String>>>>,
 }
 
