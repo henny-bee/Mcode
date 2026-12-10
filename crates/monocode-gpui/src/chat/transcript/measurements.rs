@@ -177,6 +177,10 @@ impl TranscriptView {
             // GPUI retains measured item heights independently of text styling.
             self.list.remeasure_items(0..self.list.item_count());
             self.phase_layouts.clear();
+            for scroll in self.phase_scrolls.values() {
+                scroll.forget_heights();
+            }
+            self.agent_panels.forget_heights();
             self.measurements.style = Some(style);
             self.measurements.clear();
         }
@@ -331,7 +335,7 @@ fn retention(
 }
 
 /// `same_layout`, extended to the rows `retention` keeps within an epoch.
-fn same_row(a: &UiRow, b: &UiRow) -> bool {
+pub(super) fn same_row(a: &UiRow, b: &UiRow) -> bool {
     if same_layout(a, b) {
         return true;
     }

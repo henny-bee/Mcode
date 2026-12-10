@@ -326,14 +326,28 @@ impl TranscriptView {
                     .map(|m| m.value(self.frame_now))
             })
             .unwrap_or((1., 1.));
+        let max_height = live_phase::max_height(window);
+        let plan = {
+            let rows: Vec<_> = indices.iter().map(|&i| &self.rows[i]).collect();
+            self.phase_scrolls.entry(group).or_default();
+            self.phase_scrolls[&group].plan(
+                &rows,
+                measurements::same_row,
+                |step| !self.motions.contains_key(&rows[step].key),
+                max_height,
+            )
+        };
         let mut steps = div().w_full().min_w_0().flex().flex_col();
-        for i in indices {
-            steps = steps.child(self.row_body(i, true, window, cx));
+        for slot in &plan.slots {
+            steps = steps.child(match *slot {
+                live_phase::Slot::Step(step) => self.row_body(indices[step], true, window, cx),
+                live_phase::Slot::Gap(height) => live_phase::gap(height),
+            });
         }
         let body = live_phase::live_phase(
-            steps.into_any_element(),
+            plan.record(steps, 0).into_any_element(),
             self.phase_scrolls.entry(group).or_default(),
-            live_phase::max_height(window),
+            max_height,
             active && open && self.visible,
             cx,
         );
