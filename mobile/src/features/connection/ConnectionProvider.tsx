@@ -10,6 +10,7 @@ import {
 } from "react";
 import { Alert, AppState, Platform } from "react-native";
 import Constants from "expo-constants";
+import { Directory, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
 import type {
@@ -25,6 +26,7 @@ import {
   nativeCall,
   parseInvitation,
   request,
+  UNTRUSTED,
   type Pairing,
   type Desktop,
   type Identity,
@@ -277,9 +279,36 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     setSelection(null);
     setError(null);
     await Storage.removeItem(PAIRING);
-    if (value) {
-      void request(value, "device.leave").catch(() => {});
-      await Storage.removeItem(key(value.desktop.fingerprint, "catalog"));
+    if (!value) return;
+    // The desktop trusts this phone until it hears it left, so one that is
+    // off or out of reach is named for removing by hand; one that already
+    // refuses the phone needs nothing.
+    void request(value, "device.leave").catch((reason: unknown) => {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      if (message !== UNTRUSTED && active.current === null)
+        setError(
+          `${value.desktop.name} wasn't told this phone left. Remove it there under Settings → Your phones.`,
+        );
+    });
+    // What the phone kept of the desktop goes with it; the selection stays
+    // for pairing again.
+    const fingerprint = value.desktop.fingerprint;
+    const turns = key(fingerprint, "turns");
+    const keys = await Storage.getAllKeys();
+    await Storage.multiRemove(
+      keys.filter(
+        (name) =>
+          name === key(fingerprint, "catalog") ||
+          name === turns ||
+          name.startsWith(`${turns}.`),
+      ),
+    );
+    // iOS keeps its native transcripts apart; one desktop is paired at a time.
+    try {
+      const native = new Directory(Paths.cache, "native-transcripts");
+      if (native.exists) native.delete();
+    } catch {
+      // A cache only.
     }
     // Keep this installation's identity, so a new invitation can recover cleanly.
   }, []);

@@ -412,6 +412,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void run();
     // Kept for next time once the reader leaves it, or the app goes to the background.
     const save = () => {
+      // Not once the phone left this desktop: leaving deletes its cache.
+      if (current.current.pairing?.desktop.fingerprint !== desktop) return;
       const turns = turnsRef.current[id];
       if (turns) void writeCachedTurns(desktop, id, turns);
     };
