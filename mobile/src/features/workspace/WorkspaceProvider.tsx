@@ -301,12 +301,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [showQuestion, showUsageLimit]);
   // The open conversation streams from the desktop: one watch, whose frames
   // land as the desktop sends them. A desktop that cannot watch, or a dropped
-  // link, falls back to reading once a second until a watch opens again.
+  // link, falls back to reading, a second apart and twice as long after each
+  // failure up to 30 s, until a watch opens again.
   useEffect(() => {
     if (!watching || !desktop || hasNativeTranscript) return;
     const id = watching;
     let disposed = false;
     let watchId: number | null = null;
+    // Watches that failed to open in a row.
+    let failures = 0;
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     // What the watch has built so far: frames are changes against it.
     let known: Turn[] = [];
@@ -385,6 +388,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             break;
           }
           if (__DEV__) console.log(`[mobile] ${id}: watch open after ${Date.now() - opened}ms`);
+          failures = 0;
           // The first frame brings every turn; keep the ones that did not change.
           known = turnsRef.current[id] ?? [];
           while (!disposed && AppState.currentState === "active") {
@@ -395,7 +399,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         } catch {
           if (disposed) break;
           await read(id);
-          await pause((starting.current.get(id) ?? 0) > Date.now() ? 200 : 1000);
+          await pause(
+            (starting.current.get(id) ?? 0) > Date.now()
+              ? 200
+              : Math.min(1000 * 2 ** failures++, 30_000),
+          );
         }
         if (watchId !== null) void closeWatch(watchId);
         watchId = null;

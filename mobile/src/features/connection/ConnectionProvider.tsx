@@ -59,7 +59,7 @@ type Connection = {
   working: boolean;
   error: string | null;
   pair: (text: string) => Promise<void>;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<boolean>;
   select: (selection: MobileSelection) => Promise<void>;
   disconnect: () => Promise<void>;
   command: <T>(method: string, params?: object, id?: string) => Promise<T>;
@@ -133,14 +133,15 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       disposed = true;
     };
   }, []);
+  /** Reads the workspace again; false when the desktop didn't answer. */
   const refresh = useCallback(async () => {
     const value = active.current;
-    if (!value || refreshing.current) return;
+    if (!value || refreshing.current) return true;
     const version = generation.current;
     refreshing.current = true;
     try {
       const next = await request<Catalog>(value, "workspace.list");
-      if (active.current !== value || version !== generation.current) return;
+      if (active.current !== value || version !== generation.current) return true;
       if (
         !Array.isArray(next.projects) ||
         !Array.isArray(next.monos) ||
@@ -157,17 +158,18 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       const serialized = JSON.stringify(workspace);
       if (serialized !== lastCatalog.current) {
         await Storage.setItem(key(value.desktop.fingerprint, "catalog"), serialized);
-        if (active.current !== value) return;
+        if (active.current !== value) return true;
         lastCatalog.current = serialized;
         setCatalog((previous) => withUnchanged(previous, next));
       }
       setConnected(true);
       setError(null);
+      return true;
     } catch (reason) {
-      if (active.current === value) {
-        setConnected(false);
-        setError(reason instanceof Error ? reason.message : String(reason));
-      }
+      if (active.current !== value) return true;
+      setConnected(false);
+      setError(reason instanceof Error ? reason.message : String(reason));
+      return false;
     } finally {
       refreshing.current = false;
     }
@@ -176,9 +178,15 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     if (!pairing) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     const poll = async () => {
-      if (AppState.currentState === "active") await refresh();
-      if (!disposed) timer = setTimeout(() => void poll(), 5000);
+      if (AppState.currentState === "active")
+        failures = (await refresh()) ? 0 : failures + 1;
+      // Each try connects on every address, so an unreachable desktop is
+      // asked half as often each time, down to once a minute. Opening the
+      // app or tapping the status still tries at once.
+      const wait = Math.min(5000 * 2 ** failures, 60_000);
+      if (!disposed) timer = setTimeout(() => void poll(), wait);
     };
     void poll();
     const subscription = AppState.addEventListener("change", (state) => {
