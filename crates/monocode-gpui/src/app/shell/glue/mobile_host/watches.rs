@@ -255,7 +255,12 @@ impl Shell {
     /// Tells paired phones a session finished or needs input. Expo, then Apple
     /// or Google, carry the notice, so it names only what happened and where;
     /// a tap opens the session's own words from the desktop.
-    pub(crate) fn notify_mobile(&mut self, summary: &Session, category: &str, cx: &mut Context<Self>) {
+    pub(crate) fn notify_mobile(
+        &mut self,
+        summary: &Session,
+        category: &str,
+        cx: &mut Context<Self>,
+    ) {
         let id = summary.id;
         let from_phone = if category == "agentFinished" {
             self.mobile.started.remove(&id)
