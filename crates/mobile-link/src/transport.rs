@@ -264,23 +264,18 @@ async fn connect(
             let resolved = tokio::net::lookup_host((address.host.as_str(), address.port))
                 .await
                 .map_err(|e| e.to_string())?;
+            // A name's IPs are tried at once, as the addresses are: one that
+            // doesn't answer would use up the time the others need.
+            let mut tries = JoinSet::new();
             for remote in resolved.take(4) {
-                let bind = if remote.is_ipv4() {
-                    "0.0.0.0:0"
-                } else {
-                    "[::]:0"
-                };
-                let mut endpoint =
-                    quinn::Endpoint::client(bind.parse().unwrap()).map_err(|e| e.to_string())?;
-                endpoint.set_default_client_config(config.clone());
-                let connecting = endpoint
-                    .connect(remote, "monocode.local")
-                    .map_err(|e| e.to_string())?;
-                if let Ok(Ok(connection)) = timeout(Duration::from_secs(4), connecting).await {
-                    return Ok::<_, String>((endpoint, connection));
+                tries.spawn(attempt(remote, config.clone()));
+            }
+            while let Some(result) = tries.join_next().await {
+                if let Ok(Ok(won)) = result {
+                    return Ok(won);
                 }
             }
-            Err("Address did not answer".into())
+            Err::<_, String>("Address did not answer".into())
         });
     }
     let winner = timeout(Duration::from_secs(8), async {
@@ -296,6 +291,26 @@ async fn connect(
     .flatten();
     attempts.abort_all();
     winner.ok_or_else(|| "Cannot reach your desktop. Check that MonoCode is running and its remote address is reachable.".into())
+}
+
+/// One handshake with one IP, from an endpoint of its own.
+async fn attempt(
+    remote: SocketAddr,
+    config: quinn::ClientConfig,
+) -> LinkResult<(quinn::Endpoint, quinn::Connection)> {
+    let bind = if remote.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    let mut endpoint = quinn::Endpoint::client(bind.parse().unwrap()).map_err(|e| e.to_string())?;
+    endpoint.set_default_client_config(config);
+    let connection = endpoint
+        .connect(remote, "monocode.local")
+        .map_err(|e| e.to_string())?
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok((endpoint, connection))
 }
 
 /// A connection to the desktop held open between requests, so the next one
