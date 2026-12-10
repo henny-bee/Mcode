@@ -83,6 +83,12 @@ fn path_fixture(name: &str) -> String {
     std::fs::write(dir.join("src/main.rs"), "").unwrap();
     dir.to_string_lossy().into_owned()
 }
+/// `relative` under `root` as a link resolves it, with the platform's
+/// separator: `src/main.rs` -> `<root>\src\main.rs` on Windows.
+fn under(root: &str, relative: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR_STR;
+    format!("{root}{sep}{}", relative.replace('/', sep))
+}
 fn cell_at(line: usize, column: usize) -> gpui::Point<gpui::Pixels> {
     point(px(column as f32 * 8. + 1.), px(line as f32 * 16. + 1.))
 }
@@ -99,11 +105,18 @@ fn links_cover_paths_that_exist(cx: &mut gpui::TestAppContext) {
             origin: point(px(0.), px(0.)),
             cell,
         }));
+        // On Windows also a drive path in backslashes, with a location.
+        let native = under(&root, "src/main.rs");
+        let backslashed = if cfg!(windows) {
+            format!("\r\n{native}:42:7")
+        } else {
+            String::new()
+        };
         write_note(
             &terminal.term,
             &format!(
                 "Read(src/main.rs) and src/main.rs:42:7,\r\n\
-                 open `app/` or src/gone.rs, not src\r\n{root}/app/."
+                 open `app/` or src/gone.rs, not src\r\n{root}/app/.{backslashed}"
             ),
         );
         let span = |line, from, to| {
@@ -112,12 +125,12 @@ fn links_cover_paths_that_exist(cx: &mut gpui::TestAppContext) {
         // A tool line's path, without the call around it.
         let read = terminal.link_at(cell_at(0, 7)).expect("Read(path)");
         assert_eq!(read.target, Target::File);
-        assert_eq!(read.uri, format!("{root}/src/main.rs"));
+        assert_eq!(read.uri, under(&root, "src/main.rs"));
         assert_eq!(read.range, span(0, 5, 15));
         assert_eq!(terminal.link_at(cell_at(0, 1)), None, "the call name");
         // A line and column, trailing comma dropped.
         let at_line = terminal.link_at(cell_at(0, 25)).expect("path:line:col");
-        assert_eq!(at_line.uri, format!("{root}/src/main.rs:42:7"));
+        assert_eq!(at_line.uri, format!("{}:42:7", under(&root, "src/main.rs")));
         assert_eq!(at_line.range, span(0, 22, 37));
         assert_eq!(terminal.link_at(cell_at(0, 19)), None);
 
@@ -130,6 +143,15 @@ fn links_cover_paths_that_exist(cx: &mut gpui::TestAppContext) {
         let absolute = terminal.link_at(cell_at(2, 2)).expect("absolute folder");
         assert_eq!(absolute.target, Target::Folder);
         assert_eq!(absolute.range, span(2, 0, root.len() + 4));
+
+        if cfg!(windows) {
+            let drive = terminal
+                .link_at(cell_at(3, 2))
+                .expect("drive path:line:col");
+            assert_eq!(drive.target, Target::File);
+            assert_eq!(drive.uri, format!("{native}:42:7"));
+            assert_eq!(drive.range, span(3, 0, native.len() + 4));
+        }
     });
     std::fs::remove_dir_all(&root).ok();
 }
@@ -175,7 +197,7 @@ fn ctrl_click_takes_links_from_a_program_tracking_the_mouse(cx: &mut gpui::TestA
             terminal.mouse_down(&press(link, ctrl), window, cx);
             assert!(terminal.reported.is_none());
             let pressed = terminal.pressed_link.clone().expect("Ctrl+click on a path");
-            assert_eq!(pressed.uri, format!("{root}/src/main.rs"));
+            assert_eq!(pressed.uri, under(&root, "src/main.rs"));
             terminal.mouse_up(&release(link, ctrl), window, cx);
             assert_eq!(terminal.pressed_link, None);
             assert!(terminal.reported.is_none());

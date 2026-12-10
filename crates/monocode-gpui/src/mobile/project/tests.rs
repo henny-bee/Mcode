@@ -65,6 +65,18 @@ fn inside_root_refuses_paths_that_leave_the_project() {
     #[cfg(unix)]
     assert!(inside_root(&project, "link").is_err());
     assert!(file(&project, "../secret").is_err());
+    // Refused before resolving, so no share is ever contacted.
+    let mut rooted = vec!["/x", "//mcode-test.invalid/share/x"];
+    if cfg!(windows) {
+        rooted.extend([r"\\mcode-test.invalid\share\x", r"\x", "C:x"]);
+    }
+    for path in rooted {
+        assert_eq!(
+            inside_root(&project, path).unwrap_err(),
+            "That is outside the project",
+            "{path}"
+        );
+    }
 }
 
 #[test]

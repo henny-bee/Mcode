@@ -225,3 +225,10 @@ async fn a_phone_registers_its_push_token_and_turns_categories_off() {
     assert!(host.push_tokens("agentInput").is_empty());
     std::fs::remove_dir_all(host.path.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn the_router_stays_closed_until_it_is_turned_on() {
+    assert!(!Config::default().open_router);
+    let saved: Config = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+    assert!(!saved.open_router);
+}

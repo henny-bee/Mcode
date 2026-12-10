@@ -10,7 +10,6 @@ use crate::{
     accounts::Tone,
     chat::composer::pickers,
     mobile::{catalog as mobile_catalog, project, transcript as turns},
-    notifications::delivery,
 };
 use catalog::catalog_model;
 use gpui::{EntityId, Task};
@@ -46,6 +45,9 @@ const READ_TURNS: usize = 30;
 const GIT_ACTION_WAIT: Duration = Duration::from_secs(20);
 const MAX_RECEIPTS: usize = 1000;
 const MAX_GIT_JOBS: usize = 100;
+/// Phone git actions running at once; another waits for one to finish.
+const MAX_RUNNING_GIT_JOBS: usize = 4;
+const MAX_MODEL_SETTINGS: usize = 32;
 const MAX_ATTACHMENTS: usize = 10;
 const MAX_MESSAGE: usize = 100_000;
 
@@ -92,7 +94,7 @@ enum Receipt {
     Done(String, Result<Value, String>),
 }
 struct GitJob {
-    signature: String,
+    signature: u64,
     result: Arc<Mutex<Option<Result<Value, String>>>>,
 }
 
@@ -265,7 +267,8 @@ fn message_text(params: &Value) -> Result<String, String> {
     Ok(text)
 }
 
-/// A model sheet's settings, keeping only well-formed ones.
+/// A model sheet's settings, keeping only well-formed ones. Each one saves
+/// the session's settings on the UI thread, so a sheet's handful is all.
 fn model_settings(params: &Value) -> HashMap<String, String> {
     params["modelSettings"]
         .as_object()
@@ -275,6 +278,7 @@ fn model_settings(params: &Value) -> HashMap<String, String> {
             let value = value.as_str()?;
             (key.len() <= 64 && value.len() <= 64).then(|| (key.clone(), value.to_owned()))
         })
+        .take(MAX_MODEL_SETTINGS)
         .collect()
 }
 

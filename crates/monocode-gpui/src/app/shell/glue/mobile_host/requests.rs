@@ -33,7 +33,12 @@ impl Shell {
     /// runs them. A slow action keeps running; the phone asks again with the
     /// same command ID until it is done, and asking again never reruns it.
     pub(super) fn mobile_git_action(&mut self, request: Request, cx: &mut Context<Self>) {
-        let signature = request.params.to_string();
+        // A hash, since up to MAX_GIT_JOBS requests of up to 32 MiB are kept.
+        let signature = {
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&request.params.to_string(), &mut hasher);
+            std::hash::Hasher::finish(&hasher)
+        };
         let result = match self.mobile.git_jobs.get(&request.command_id) {
             Some(job) if job.signature != signature => {
                 return request.reply(Err(
@@ -42,6 +47,17 @@ impl Shell {
             }
             Some(job) => job.result.clone(),
             None => {
+                // A slow job answers "pending" and frees the phone's request
+                // slot while it runs, so the slots don't bound how many run.
+                let running = self
+                    .mobile
+                    .git_jobs
+                    .values()
+                    .filter(|job| job.result.lock().is_ok_and(|slot| slot.is_none()))
+                    .count();
+                if running >= MAX_RUNNING_GIT_JOBS {
+                    return request.reply(Err("Desktop is busy; try again".into()));
+                }
                 let cwd = match self.mobile_project_path(
                     &string(&request.params, "projectId").unwrap_or_default(),
                     cx,

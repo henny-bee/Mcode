@@ -25,6 +25,12 @@ export type Desktop = {
 };
 export type Pairing = { desktop: Desktop; identity: Identity };
 
+/** The native link's error when a desktop answered but refused this phone's
+ *  key, or its own key isn't the paired one (`UNTRUSTED` in mobile-link's
+ *  transport.rs). Retrying won't help; pairing again does. */
+export const UNTRUSTED =
+  "This desktop no longer accepts this phone. Connect to it again.";
+
 export async function nativeCall<T>(input: object): Promise<T> {
   if (!module)
     throw new Error("Rebuild the mobile app to enable desktop connections.");

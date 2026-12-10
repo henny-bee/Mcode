@@ -388,19 +388,13 @@ impl Monos {
                         .strip_prefix("mono-card:")
                         .map(|s| ("mono-card", s.to_string()))
                         .unwrap_or_else(|| ("assistant", report.clone()));
-                    let body = (role == "assistant").then(|| {
-                        text.strip_prefix("**Habit report**")
-                            .unwrap_or(&text)
-                            .trim()
-                            .to_owned()
-                    });
                     if let Err(error) = view.update(cx, |v, cx| v.mono_post(role, text, cx)) {
                         self.error = Some(error);
                         self.failed_reports.insert(id.into());
                         failed.push(report);
-                    } else if let Some(body) = body {
+                    } else if role == "assistant" {
                         let session = view.read(cx).summary.id;
-                        cx.emit(NotificationPosted { session, body });
+                        cx.emit(NotificationPosted { session });
                     }
                 }
                 if let Some(mono) = self.roster.get_mut(id) {

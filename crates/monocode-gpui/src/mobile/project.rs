@@ -78,6 +78,16 @@ fn project_name(path: &str) -> String {
 /// A path a phone named under a working copy, refused when it resolves outside
 /// it, through `..`, an absolute path or a symlink alike.
 pub(crate) fn inside_root(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    // A drive, UNC share or root would replace the root in `join`, and
+    // resolving a share contacts its host before the check below can refuse it.
+    if Path::new(relative).components().any(|part| {
+        matches!(
+            part,
+            std::path::Component::Prefix(_) | std::path::Component::RootDir
+        )
+    }) {
+        return Err("That is outside the project".into());
+    }
     let root = root
         .canonicalize()
         .map_err(|_| "Project folder is unavailable".to_string())?;
@@ -103,12 +113,21 @@ pub(crate) fn files(root: &Path, relative: &str) -> Result<Value, String> {
     Ok(json!({ "entries": entries }))
 }
 
+/// The longest search a phone gets ranked, in characters.
+const MAX_QUERY: usize = 256;
+
 /// Files whose paths match a phone's search, best first, from the same index
 /// and ranking as the desktop's quick open. The index lists files only.
 pub(crate) fn search(root: &Path, query: &str) -> Result<Value, String> {
     if query.trim().is_empty() {
         return Ok(json!({ "results": [] }));
     }
+    // Ranking reads the query once per file and outlives the request's wait,
+    // so only as much as a path could match is kept.
+    let query = match query.char_indices().nth(MAX_QUERY) {
+        Some((end, _)) => &query[..end],
+        None => query,
+    };
     let files = files::list_project_files(&root.to_string_lossy())?;
     let results: Vec<Value> = composer::rank_files(&files, query, 50)
         .into_iter()

@@ -76,10 +76,12 @@ pub struct PushRegistration {
     #[serde(default)]
     pub disabled: Vec<String>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Config {
     enabled: bool,
+    /// Off until turned on: opening a port to the internet is its own choice,
+    /// not part of accepting phones on the same network.
     #[serde(default)]
     open_router: bool,
     #[serde(default)]
@@ -88,17 +90,6 @@ struct Config {
     firewall_open: bool,
     #[serde(default)]
     devices: Vec<Device>,
-}
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            open_router: true,
-            remote_address: String::new(),
-            firewall_open: false,
-            devices: Vec::new(),
-        }
-    }
 }
 
 /// What Settings shows about mobile access.

@@ -15,10 +15,9 @@ pub(crate) struct NotificationFinished {
 impl EventEmitter<NotificationFinished> for Monos {}
 
 /// A Mono wrote to its chat on its own, as a habit's or heartbeat's report.
-/// Its main chat session and what it said, for paired phones.
+/// Its main chat session, for paired phones.
 pub(crate) struct NotificationPosted {
     pub session: i64,
-    pub body: String,
 }
 impl EventEmitter<NotificationPosted> for Monos {}
 

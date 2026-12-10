@@ -8,8 +8,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import Constants from "expo-constants";
+import { Directory, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
 import type {
@@ -25,6 +26,7 @@ import {
   nativeCall,
   parseInvitation,
   request,
+  UNTRUSTED,
   type Pairing,
   type Desktop,
   type Identity,
@@ -59,12 +61,34 @@ type Connection = {
   working: boolean;
   error: string | null;
   pair: (text: string) => Promise<void>;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<boolean>;
   select: (selection: MobileSelection) => Promise<void>;
   disconnect: () => Promise<void>;
   command: <T>(method: string, params?: object, id?: string) => Promise<T>;
 };
 const Context = createContext<Connection | null>(null);
+
+/** Asks before pairing with the desktop a code names: a code could be
+ *  anyone's, as in a shared screenshot, and the phone sends that desktop
+ *  what you type and attach. */
+function confirmDesktop(name: unknown) {
+  const desktop =
+    typeof name === "string" && name.trim()
+      ? name.trim().slice(0, 80)
+      : "this desktop";
+  return new Promise<boolean>((resolve) =>
+    Alert.alert(
+      `Connect to ${desktop}?`,
+      "This phone will send it what you type and attach. Only connect to a desktop you use.",
+      [
+        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+        { text: "Connect", onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    ),
+  );
+}
+
 export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(true);
   const [pairing, setPairing] = useState<Pairing | null>(null);
@@ -111,14 +135,15 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       disposed = true;
     };
   }, []);
+  /** Reads the workspace again; false when the desktop didn't answer. */
   const refresh = useCallback(async () => {
     const value = active.current;
-    if (!value || refreshing.current) return;
+    if (!value || refreshing.current) return true;
     const version = generation.current;
     refreshing.current = true;
     try {
       const next = await request<Catalog>(value, "workspace.list");
-      if (active.current !== value || version !== generation.current) return;
+      if (active.current !== value || version !== generation.current) return true;
       if (
         !Array.isArray(next.projects) ||
         !Array.isArray(next.monos) ||
@@ -135,17 +160,18 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       const serialized = JSON.stringify(workspace);
       if (serialized !== lastCatalog.current) {
         await Storage.setItem(key(value.desktop.fingerprint, "catalog"), serialized);
-        if (active.current !== value) return;
+        if (active.current !== value) return true;
         lastCatalog.current = serialized;
         setCatalog((previous) => withUnchanged(previous, next));
       }
       setConnected(true);
       setError(null);
+      return true;
     } catch (reason) {
-      if (active.current === value) {
-        setConnected(false);
-        setError(reason instanceof Error ? reason.message : String(reason));
-      }
+      if (active.current !== value) return true;
+      setConnected(false);
+      setError(reason instanceof Error ? reason.message : String(reason));
+      return false;
     } finally {
       refreshing.current = false;
     }
@@ -154,9 +180,15 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     if (!pairing) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     const poll = async () => {
-      if (AppState.currentState === "active") await refresh();
-      if (!disposed) timer = setTimeout(() => void poll(), 5000);
+      if (AppState.currentState === "active")
+        failures = (await refresh()) ? 0 : failures + 1;
+      // Each try connects on every address, so an unreachable desktop is
+      // asked half as often each time, down to once a minute. Opening the
+      // app or tapping the status still tries at once.
+      const wait = Math.min(5000 * 2 ** failures, 60_000);
+      if (!disposed) timer = setTimeout(() => void poll(), wait);
     };
     void poll();
     const subscription = AppState.addEventListener("change", (state) => {
@@ -175,6 +207,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       const invitation = parseInvitation(text);
+      if (!(await confirmDesktop(invitation.name))) return;
       const existing = await SecureStore.getItemAsync(IDENTITY);
       const identity = existing
         ? (JSON.parse(existing) as Identity)
@@ -246,9 +279,36 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     setSelection(null);
     setError(null);
     await Storage.removeItem(PAIRING);
-    if (value) {
-      void request(value, "device.leave").catch(() => {});
-      await Storage.removeItem(key(value.desktop.fingerprint, "catalog"));
+    if (!value) return;
+    // The desktop trusts this phone until it hears it left, so one that is
+    // off or out of reach is named for removing by hand; one that already
+    // refuses the phone needs nothing.
+    void request(value, "device.leave").catch((reason: unknown) => {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      if (message !== UNTRUSTED && active.current === null)
+        setError(
+          `${value.desktop.name} wasn't told this phone left. Remove it there under Settings → Your phones.`,
+        );
+    });
+    // What the phone kept of the desktop goes with it; the selection stays
+    // for pairing again.
+    const fingerprint = value.desktop.fingerprint;
+    const turns = key(fingerprint, "turns");
+    const keys = await Storage.getAllKeys();
+    await Storage.multiRemove(
+      keys.filter(
+        (name) =>
+          name === key(fingerprint, "catalog") ||
+          name === turns ||
+          name.startsWith(`${turns}.`),
+      ),
+    );
+    // iOS keeps its native transcripts apart; one desktop is paired at a time.
+    try {
+      const native = new Directory(Paths.cache, "native-transcripts");
+      if (native.exists) native.delete();
+    } catch {
+      // A cache only.
     }
     // Keep this installation's identity, so a new invitation can recover cleanly.
   }, []);
