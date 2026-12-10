@@ -257,9 +257,11 @@ async fn connect(
         return Err("Desktop has no usable addresses".into());
     }
     let config = tls::client(identity, pin)?;
+    let refused = Arc::new(AtomicBool::new(false));
     let mut attempts = JoinSet::new();
     for address in addresses.iter().cloned() {
         let config = config.clone();
+        let refused = refused.clone();
         attempts.spawn(async move {
             let resolved = tokio::net::lookup_host((address.host.as_str(), address.port))
                 .await
@@ -268,7 +270,7 @@ async fn connect(
             // doesn't answer would use up the time the others need.
             let mut tries = JoinSet::new();
             for remote in resolved.take(4) {
-                tries.spawn(attempt(remote, config.clone()));
+                tries.spawn(attempt(remote, config.clone(), refused.clone()));
             }
             while let Some(result) = tries.join_next().await {
                 if let Ok(Ok(won)) = result {
@@ -290,13 +292,42 @@ async fn connect(
     .ok()
     .flatten();
     attempts.abort_all();
-    winner.ok_or_else(|| "Cannot reach your desktop. Check that MonoCode is running and its remote address is reachable.".into())
+    winner.ok_or_else(|| {
+        if refused.load(Ordering::Relaxed) {
+            UNTRUSTED.into()
+        } else {
+            "Cannot reach your desktop. Check that MonoCode is running and its remote address is reachable.".into()
+        }
+    })
 }
 
-/// One handshake with one IP, from an endpoint of its own.
+/// Why connecting failed when a desktop answered but the handshake ended over
+/// a key: it no longer admits this phone's, or its own isn't the paired one.
+/// The phone app matches this text.
+pub const UNTRUSTED: &str = "This desktop no longer accepts this phone. Connect to it again.";
+
+/// Whether the handshake ended over a key. The gate sends `access_denied`;
+/// desktops from before it sent `handshake_failure`.
+fn untrusted(error: &quinn::ConnectionError) -> bool {
+    let code = match error {
+        quinn::ConnectionError::ConnectionClosed(close) => close.error_code,
+        quinn::ConnectionError::TransportError(error) => error.code,
+        _ => return false,
+    };
+    [
+        rustls::AlertDescription::AccessDenied,
+        rustls::AlertDescription::HandshakeFailure,
+    ]
+    .into_iter()
+    .any(|alert| code == quinn::TransportErrorCode::crypto(alert.into()))
+}
+
+/// One handshake with one IP, from an endpoint of its own. Sets `refused`
+/// when the handshake ended over a key.
 async fn attempt(
     remote: SocketAddr,
     config: quinn::ClientConfig,
+    refused: Arc<AtomicBool>,
 ) -> LinkResult<(quinn::Endpoint, quinn::Connection)> {
     let bind = if remote.is_ipv4() {
         "0.0.0.0:0"
@@ -309,7 +340,12 @@ async fn attempt(
         .connect(remote, "monocode.local")
         .map_err(|e| e.to_string())?
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|error| {
+            if untrusted(&error) {
+                refused.store(true, Ordering::Relaxed);
+            }
+            error.to_string()
+        })?;
     Ok((endpoint, connection))
 }
 
@@ -436,8 +472,17 @@ where
             Ok(value)
         }
         Err(failure) => {
+            // The phone's side of the handshake ends before the desktop checks
+            // its key, so a refused key closes the connection under the request.
+            let refused = connection
+                .close_reason()
+                .is_some_and(|error| untrusted(&error));
             connection.close(0_u32.into(), b"Failed");
-            Err(failure.into())
+            Err(if refused {
+                UNTRUSTED.into()
+            } else {
+                failure.into()
+            })
         }
     }
 }
@@ -1015,5 +1060,35 @@ mod tests {
         client.close(0_u32.into(), b"Test complete");
         server.close(0_u32.into(), b"Test complete");
         task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refused_key_says_so_rather_than_unreachable() {
+        let desktop = Identity::generate().unwrap();
+        let phone = Identity::generate().unwrap();
+        let gate = Gate::default();
+        let endpoint =
+            server_endpoint(&desktop, gate.clone(), "127.0.0.1:0".parse().unwrap()).unwrap();
+        let addresses = [Address {
+            host: "127.0.0.1".into(),
+            port: endpoint.local_addr().unwrap().port(),
+        }];
+        let task = tokio::spawn(serve(
+            endpoint,
+            gate.clone(),
+            |_, request| async move { Ok(request) },
+            no_watch,
+        ));
+        let pin = desktop.fingerprint().unwrap();
+        // The desktop doesn't admit the phone.
+        let refused = exchange(&phone, &pin, &addresses, json!({})).await;
+        assert_eq!(refused.unwrap_err(), UNTRUSTED);
+        // The phone doesn't trust the desktop's key.
+        gate.allow(phone.fingerprint().unwrap(), None);
+        let other = Identity::generate().unwrap().fingerprint().unwrap();
+        let mismatched = exchange(&phone, &other, &addresses, json!({})).await;
+        assert_eq!(mismatched.unwrap_err(), UNTRUSTED);
+        assert!(exchange(&phone, &pin, &addresses, json!({})).await.is_ok());
+        task.abort();
     }
 }

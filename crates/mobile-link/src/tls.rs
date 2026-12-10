@@ -3,7 +3,7 @@ use rustls::{
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
     server::danger::{ClientCertVerified, ClientCertVerifier},
-    DigitallySignedStruct, DistinguishedName, Error, SignatureScheme,
+    CertificateError, DigitallySignedStruct, DistinguishedName, Error, SignatureScheme,
 };
 use std::sync::Arc;
 
@@ -30,11 +30,15 @@ impl Verifier {
             .signature_verification_algorithms
             .supported_schemes()
     }
+    /// A key the gate doesn't admit ends the handshake with `access_denied`,
+    /// which the phone tells apart from an address that didn't answer.
     fn check(&self, cert: &CertificateDer<'_>) -> Result<(), Error> {
         if self.gate.admits(&fingerprint(cert.as_ref())) {
             Ok(())
         } else {
-            Err(Error::General("Device identity is not trusted".into()))
+            Err(Error::InvalidCertificate(
+                CertificateError::ApplicationVerificationFailure,
+            ))
         }
     }
 }
