@@ -252,13 +252,10 @@ impl Shell {
     /// Sends a session's notice to paired phones: always a Mono's, and
     /// another's while a phone started its current turn, which its finish
     /// ends. Not while the desktop shows that session in front of the user.
-    pub(crate) fn notify_mobile(
-        &mut self,
-        summary: &Session,
-        category: &str,
-        body: &str,
-        cx: &mut Context<Self>,
-    ) {
+    /// Tells paired phones a session finished or needs input. Expo, then Apple
+    /// or Google, carry the notice, so it names only what happened and where;
+    /// a tap opens the session's own words from the desktop.
+    pub(crate) fn notify_mobile(&mut self, summary: &Session, category: &str, cx: &mut Context<Self>) {
         let id = summary.id;
         let from_phone = if category == "agentFinished" {
             self.mobile.started.remove(&id)
@@ -276,16 +273,24 @@ impl Shell {
         {
             return;
         }
-        let body = delivery::clip_body(body);
+        // A Mono's own messages are their own category; its questions and
+        // approvals are like any agent's.
+        let category = if mono.is_some() && category != "agentInput" {
+            "monoMessages"
+        } else {
+            category
+        };
+        let body = match category {
+            "agentInput" => "Needs your input",
+            "monoMessages" => "Sent you a message",
+            _ => "Finished",
+        }
+        .to_owned();
         let notice = match mono {
             Some((mono, name, habit)) => notify::Notice {
                 title: name,
                 subtitle: None,
-                body: if body.is_empty() {
-                    "Sent you a message".into()
-                } else {
-                    body
-                },
+                body,
                 // A habit run's question is in its own session, not the
                 // Mono's chat: the phone opens it as it does a Mono's
                 // sessions, in any project.
@@ -300,32 +305,12 @@ impl Shell {
             None => {
                 let (project, _) = self.mobile_notice_project(summary, cx);
                 notify::Notice {
-                    title: monocode_core::session::title::display_title(
-                        &summary.title,
-                        &summary.provider,
-                    )
-                    .to_owned(),
-                    subtitle: Some(project),
-                    body: if body.is_empty() {
-                        "Finished".into()
-                    } else {
-                        body
-                    },
+                    title: project,
+                    subtitle: None,
+                    body,
                     data: self.mobile_notice_session(summary, cx),
                 }
             }
-        };
-        // A Mono's own messages are their own category; its questions and
-        // approvals are like any agent's.
-        let category = if self
-            .monos
-            .as_ref()
-            .is_some_and(|monos| monos.read(cx).notification_mono(id).is_some())
-            && category != "agentInput"
-        {
-            "monoMessages"
-        } else {
-            category
         };
         self.send_mobile_notice(category, notice, cx);
     }
@@ -357,10 +342,10 @@ impl Shell {
     }
 
     /// A Mono's report, posted to its chat on its own.
-    pub(crate) fn notify_mobile_post(&mut self, session: i64, body: &str, cx: &mut Context<Self>) {
+    pub(crate) fn notify_mobile_post(&mut self, session: i64, cx: &mut Context<Self>) {
         if let Some(view) = self.notification_chat(session, cx) {
             let summary = view.read(cx).summary.clone();
-            self.notify_mobile(&summary, "monoMessages", body, cx);
+            self.notify_mobile(&summary, "monoMessages", cx);
         }
     }
 

@@ -284,7 +284,7 @@ impl Shell {
             self.observations.push(cx.subscribe(
                 &monos,
                 |this, _, event: &crate::monos::NotificationPosted, cx| {
-                    this.notify_mobile_post(event.session, &event.body, cx)
+                    this.notify_mobile_post(event.session, cx)
                 },
             ));
             self.observations.push(cx.subscribe(
@@ -615,7 +615,7 @@ impl Shell {
         cue: Option<crate::ui::sound::Cue>,
         cx: &mut Context<Self>,
     ) {
-        self.notify_mobile(summary, category, body, cx);
+        self.notify_mobile(summary, category, cx);
         self.dispatch_notice(
             summary,
             category,

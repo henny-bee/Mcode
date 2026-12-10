@@ -10,7 +10,6 @@ use crate::{
     accounts::Tone,
     chat::composer::pickers,
     mobile::{catalog as mobile_catalog, project, transcript as turns},
-    notifications::delivery,
 };
 use catalog::catalog_model;
 use gpui::{EntityId, Task};
