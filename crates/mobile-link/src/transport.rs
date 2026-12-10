@@ -343,6 +343,19 @@ fn give(key: &str, endpoint: quinn::Endpoint, connection: quinn::Connection) {
         return;
     }
     let mut pool = pool().lock().unwrap();
+    // Idle ones past their time go under every key: a key whose addresses or
+    // identity is no longer used is never taken again, and the keep-alive
+    // would hold the desktop's slot for as long as the app runs.
+    for idle in pool.values_mut() {
+        idle.retain(|pooled| {
+            let fresh = pooled.since.elapsed() < POOL_IDLE;
+            if !fresh {
+                pooled.connection.close(0_u32.into(), b"Idle");
+            }
+            fresh
+        });
+    }
+    pool.retain(|_, idle| !idle.is_empty());
     let idle = pool.entry(key.to_string()).or_default();
     idle.push(Pooled {
         endpoint,
@@ -452,7 +465,8 @@ pub async fn exchange(
             .await
             .map_err(|_| Failure::Timeout)?
             .map_err(Failure::Link)?;
-            Ok((response, true))
+            // Enrolling uses a one-use identity, so its connection is never reused.
+            Ok((response, request["method"] != "device.enroll"))
         }
     })
     .await?;
