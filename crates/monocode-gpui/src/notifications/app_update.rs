@@ -151,6 +151,11 @@ fn release_notes(version: &str) -> Option<ReleaseNotes> {
     if version.is_empty() || version == "Unreleased" {
         return None;
     }
+    // MCode's own sections come first; Monocode's history reuses some of
+    // the same numbers, such as 0.2.0.
+    section(&format!("mcode-v{version}")).or_else(|| section(version))
+}
+fn section(version: &str) -> Option<ReleaseNotes> {
     let source = include_str!("../../../../CHANGELOG.md");
     let heading = format!("## [{version}]");
     let mut found = false;
@@ -365,5 +370,15 @@ mod tests {
             Some(super::super::updater::version())
         );
         assert!(consume_installed_update(&store).unwrap().is_none());
+    }
+
+    #[test]
+    fn whats_new_reads_mcode_sections_before_monocode_ones_of_the_same_number() {
+        let mcode = release_notes("0.2.0").unwrap();
+        assert_eq!(mcode.date.as_deref(), Some("11 Dec 2026"));
+        assert!(mcode.markdown.contains("**Fork**"));
+        let monocode = release_notes("0.16.0").unwrap();
+        assert_eq!(monocode.date.as_deref(), Some("19 Oct 2026"));
+        assert!(release_notes(super::super::updater::version()).is_some());
     }
 }

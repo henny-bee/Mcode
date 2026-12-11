@@ -2,6 +2,11 @@ use std::{env, fs, path::PathBuf};
 
 mod dependency_guard;
 
+/// MCode's release version, which the app shows and its What's new reads
+/// from `CHANGELOG.md` as `[mcode-v<version>]`. The crate keeps Monocode's
+/// version because remote sessions download Monocode's host by that number.
+const MCODE_VERSION: &str = "0.2.0";
+
 fn main() {
     for name in [
         "MONOCODE_NATIVE_VERSION",
@@ -10,8 +15,7 @@ fn main() {
     ] {
         println!("cargo:rerun-if-env-changed={name}");
     }
-    let version = env::var("MONOCODE_NATIVE_VERSION")
-        .unwrap_or_else(|_| env::var("CARGO_PKG_VERSION").unwrap());
+    let version = env::var("MONOCODE_NATIVE_VERSION").unwrap_or_else(|_| MCODE_VERSION.to_owned());
     println!("cargo:rustc-env=MONOCODE_NATIVE_VERSION={version}");
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
