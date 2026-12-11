@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Windows download runs as **MCode.exe**.
 - The chat column is wider, up to 1480 px, and the chat panel has no border.
 - The Workspace panel keeps Explorer and Changes. Its Sessions tab is replaced by the project tree.
 - **In this chat** has no heading or section borders, and the **Agents** tab has no Time tile.
@@ -44,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - An open running session no longer slows the whole app down the longer it runs. A running work group or subagent now builds only the steps near its view.
+- **Settings → About** shows MCode's version, 0.2.0, and **What's new** shows MCode's release notes.
 - Editing a message in an OpenCode chat no longer leaves the chat stuck on "Provider recovery required". **Cancel edit** gets a chat out of that state.
 - **Run in Background** no longer lists a subagent's commands after the subagent failed or was stopped, or a monitor after Claude stopped it. They used to stay with their timers counting.
 - Fork, Rewind and Edit cut at the right message in every chat, show their progress above the composer, and a rewound Claude session survives an account switch.
