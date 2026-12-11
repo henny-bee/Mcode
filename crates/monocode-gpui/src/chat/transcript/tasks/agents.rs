@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::transcript::live_phase::{Slot, gap};
 
 pub(super) fn panel_width(view: &TranscriptView, start: usize) -> Pixels {
     let inset = view
@@ -497,7 +498,34 @@ pub(super) fn agent_trail(
                         .child(body),
                 );
             }
-            for (index, step) in phase.steps.iter().enumerate() {
+            // Only the live window can stand gaps in for steps out of its view.
+            let windowed = live || !open;
+            let plan = windowed.then(|| {
+                view.agent_panels.scrolls.entry(key.clone()).or_default();
+                let arrivals = &view.agent_panels.arrivals;
+                view.agent_panels.scrolls[&key].plan(
+                    &phase.steps,
+                    |a, b| a == b,
+                    |step| {
+                        arrivals.is_empty()
+                            || !arrivals.contains_key(&format!("{key}:{}", phase.steps[step].id))
+                    },
+                    view.phase_max_height,
+                )
+            });
+            let slots = plan.as_ref().map_or_else(
+                || (0..phase.steps.len()).map(Slot::Step).collect(),
+                |plan| plan.slots.clone(),
+            );
+            for slot in slots {
+                let index = match slot {
+                    Slot::Step(index) => index,
+                    Slot::Gap(height) => {
+                        steps = steps.child(gap(height));
+                        continue;
+                    }
+                };
+                let step = &phase.steps[index];
                 let row = agent_step(
                     view,
                     parent,
@@ -542,9 +570,10 @@ pub(super) fn agent_trail(
                 };
                 steps = steps.child(step_body);
             }
-            let body = if live || !open {
+            let body = if let Some(plan) = plan {
                 live_phase(
-                    steps.into_any_element(),
+                    plan.record(steps, usize::from(show_headline))
+                        .into_any_element(),
                     view.agent_panels.scrolls.entry(key.clone()).or_default(),
                     view.phase_max_height,
                     live && open && view.visible,

@@ -173,7 +173,7 @@ fn task_list(list: &TaskList, start: usize) -> AnyElement {
 #[derive(Default)]
 pub(super) struct AgentPanels {
     parts: HashMap<String, PanelPart>,
-    scrolls: HashMap<String, LiveScroll>,
+    scrolls: HashMap<String, LiveScroll<AgentStep>>,
     groups: HashMap<String, StepGroup>,
     arrivals: HashMap<String, StepArrival>,
     returned_at: Option<Instant>,
@@ -214,6 +214,11 @@ impl AgentPanels {
         changed.sort_unstable();
         changed.dedup();
         changed
+    }
+    pub(super) fn forget_heights(&self) {
+        for scroll in self.scrolls.values() {
+            scroll.forget_heights();
+        }
     }
     pub(super) fn settle(&mut self) {
         self.arrivals.clear();
