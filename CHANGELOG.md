@@ -11,17 +11,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [mcode-v0.2.0] - 2026-12-11
+
 ### Added
 
 - Hover any message you sent to **Fork**, **Rewind** or **Edit** from that point, as in Claude Desktop. Fork opens a new chat with the conversation up to that message and the message waiting in the box; the original chat stays as it is. Rewind removes the message and everything after it and puts the message back in the box. Edit puts it in the box, and sending it restarts the chat from there. This works in Claude, Codex, OpenCode, Pi and Omp chats; Codex chats can't be forked yet.
 - In Claude and OpenCode chats where the agent changed files, Rewind and Edit ask whether to restore the code too (**Code and conversation**) or only cut the chat (**Conversation only**). Changes made through shell commands and commits stay. Claude can restore only changes made after this update.
 - The New tab menu (the arrow next to **+**) has **New Claude Session (Terminal)** and **New Claude Session (Chat)**, to open one Claude session in the Claude Code CLI or in the chat without changing Settings.
+- In the original layout, the project rail is a tree: each project opens to list its sessions, pinned first, then reminders and folders, then the 10 newest with **Show more**. Hover a project for **+** to start a session in it. A split can hold sessions from two projects.
+- The title bar holds the session tabs of every open project, each starting with its project's icon. Opening another project's tab switches to that project.
+- The workspace sidebar sits on the right, with a button to hide it.
+- The window title names the open project.
+- Ctrl+click a path or link in the terminal to open it.
+- Answers in a question card can include images.
+- The Inbox loads faster, and you can select and copy its text and edit GitHub items in it.
+- The sidebar shows the **Working** card for a single running session too.
+- The phone app can fork, rewind, edit and copy your messages, and shows and drives Claude CLI sessions. The Android app is built as MCode.
+- Settings can let phones through the Windows firewall.
+
+### Changed
+
+- The chat column is wider, up to 1480 px, and the chat panel has no border.
+- The Workspace panel keeps Explorer and Changes. Its Sessions tab is replaced by the project tree.
+- **In this chat** has no heading or section borders, and the **Agents** tab has no Time tile.
+- Closing a window with agents still running asks first.
+- MCode uses much less memory on Windows. It gives memory back when it sits idle or in the background, keeps GPU memory to what the window draws, and frees what hidden idle chats hold. It used to keep every letter, icon and image it had drawn.
+- On Linux, freed memory returns to the system.
+- Git status reads faster, and Git is reread only for what is on screen.
+- The Claude CLI starts without blocking the window.
+- Chats with many images or tool calls draw faster.
 
 ### Fixed
 
+- An open running session no longer slows the whole app down the longer it runs. A running work group or subagent now builds only the steps near its view.
 - Editing a message in an OpenCode chat no longer leaves the chat stuck on "Provider recovery required". **Cancel edit** gets a chat out of that state.
-- On Windows, MCode gives memory back when it sits idle or in the background. It used to keep every letter, icon and image it had drawn.
 - **Run in Background** no longer lists a subagent's commands after the subagent failed or was stopped, or a monitor after Claude stopped it. They used to stay with their timers counting.
+- Fork, Rewind and Edit cut at the right message in every chat, show their progress above the composer, and a rewound Claude session survives an account switch.
+- A message stays in the box when sending it is refused.
+- The question card keeps **Submit** after you type an answer, and shows solid on Linux, below the transcript.
+- Long inline code wraps inside the chat column, and a long code block scrolls sideways as one block.
+- Claude 5 models show a 1M context window.
+- Mermaid diagrams measure their text with an installed monospace font on Linux.
+- **Changes** shows the Graph section in the classic layout and shows a stage or unstage at once. The review tab asks before it discards a file, **Discard All** discards only the files it counted, discarding a file discards only that file, and staging a hunk over a newer staged copy is refused.
+- Saving a file keeps each line's line break.
+- The Explorer shows new files, and folders directly under a Windows drive root refresh again.
+- On Windows, opening MCode again opens a window in the running app instead of a second copy, Claude starts through npm's `claude.cmd`, and agent CLIs get time to exit before they're stopped.
+- Sessions running in Terminal mode show as working in the sidebar, and CLI sessions waiting for input no longer do.
+- A deleted session disappears from every window and cancels its automation run.
+- An automation that reuses a session shown in a split no longer adds it as a second tab that closed the split, and switching a running session's account works in one window.
+- A cleared service tier or thinking setting stays cleared after saving.
+- Deleting a Mono no longer stops every habit and heartbeat until MCode restarts.
+- Security: a session can't start sessions with more access than its own, commit tracking stays inside the session's project, the OpenCode v1 server is password-protected, app prompts reject `/mono` and `/monocode`, inbox media hosts match exactly, and phone pairing, connections and notices are hardened.
+- Phone: fork, rewind and edit reach the app, a replaced answer redraws correctly, a chat stops being watched after you leave it, and Android draws its glass as the solid theme surface.
 
 ## [mcode-v0.1.0] - 2026-11-20
 
@@ -1653,7 +1694,9 @@ First public release. macOS (Apple Silicon) only.
 - Updater endpoint and minisign public key are injected at release time rather than committed, so forks do not inherit the maintainer's update channel.
 - macOS release builds sign with `APPLE_SIGNING_IDENTITY` via a config overlay; the committed default remains ad-hoc `-` for community builds.
 
-[Unreleased]: https://github.com/henny-bee/agent-panel/commits/main
+[Unreleased]: https://github.com/henny-bee/Mcode/compare/mcode-v0.2.0...main
+[mcode-v0.2.0]: https://github.com/henny-bee/Mcode/compare/mcode-v0.1.0...mcode-v0.2.0
+[mcode-v0.1.0]: https://github.com/henny-bee/Mcode/releases/tag/mcode-v0.1.0
 [0.16.0]: https://github.com/hardbeat920/monocode/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hardbeat920/monocode/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hardbeat920/monocode/compare/v0.13.0...v0.14.0
