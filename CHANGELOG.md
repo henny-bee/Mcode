@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Windows download runs as **MCode.exe**.
 - The chat column is wider, up to 1480 px, and the chat panel has no border.
 - The Workspace panel keeps Explorer and Changes. Its Sessions tab is replaced by the project tree.
 - **In this chat** has no heading or section borders, and the **Agents** tab has no Time tile.

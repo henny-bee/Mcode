@@ -164,8 +164,12 @@ pub fn command_action(command: &str) -> Option<String> {
         .first()?
         .rsplit(['/', '\\'])
         .next()?
-        .trim_end_matches(".exe");
-    if !matches!(executable, "monocode" | "monocode-gpui") || parts.get(1)? != "app" {
+        .trim_end_matches(".exe")
+        .to_ascii_lowercase();
+    // The Windows release ships the app as MCode.exe.
+    if !matches!(executable.as_str(), "monocode" | "monocode-gpui" | "mcode")
+        || parts.get(1)? != "app"
+    {
         return None;
     }
     for flags in parts[3.min(parts.len())..].chunks(2) {
@@ -300,6 +304,7 @@ mod tests {
             r#"'/Applications/Monocode Native.app/Contents/MacOS/monocode-gpui' app sessions.start --json '{}'"#,
             r#"/bin/zsh -lc 'monocode-gpui app sessions.start --json "{}"'"#,
             "C:/Mono/monocode-gpui.exe app sessions.start --json '{}'",
+            r#"'C:\Users\me\MCode\MCode.exe' app sessions.start --json '{}'"#,
         ] {
             assert_eq!(
                 command_action(command).as_deref(),
