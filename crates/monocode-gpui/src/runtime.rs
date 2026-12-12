@@ -19,6 +19,8 @@ mod persistence;
 pub(crate) mod remote;
 mod turn;
 mod visual_discovery;
+#[cfg(target_os = "linux")]
+pub(crate) mod vulkan_drivers;
 use persistence::PendingSave;
 pub(crate) type Database = Arc<Mutex<Store>>;
 struct TurnInput {

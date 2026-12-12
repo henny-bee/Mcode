@@ -101,6 +101,8 @@ fn plist_data_mode(plist: &str) -> Option<bool> {
     }
 }
 fn main() {
+    #[cfg(target_os = "linux")]
+    runtime::vulkan_drivers::select();
     if let Some(code) = monocode_core::integrations::remote::ssh_askpass::maybe_run() {
         std::process::exit(code);
     }
@@ -536,7 +538,11 @@ fn open_shell_window(
             shell
         },
     )
-    .map(|_| ())
+    .map(|_| {
+        // The window made the GPU instance; children may load any driver.
+        #[cfg(target_os = "linux")]
+        runtime::vulkan_drivers::release();
+    })
     .map_err(|error| error.to_string())
 }
 
